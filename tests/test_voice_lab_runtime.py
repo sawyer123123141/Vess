@@ -71,13 +71,20 @@ class _FakeReader:
         )
 
 
-class _StepClock:
+class _FakeTime:
     def __init__(self) -> None:
-        self._value = -1.0
+        self.now = 0.0
+        self.sleeps: list[float] = []
 
-    def __call__(self) -> float:
-        self._value += 1.0
-        return self._value
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def _sample(
@@ -111,11 +118,14 @@ class WindowsResourceReaderTests(unittest.TestCase):
         stderr: str = "",
         system_times: list[tuple[int, int, int]] | None = None,
         shared_gpu_reader=lambda: (256.0, None),
+        run_exception: Exception | None = None,
     ) -> tuple[WindowsResourceReader, list[tuple[tuple[str, ...], dict[str, object]]]]:
         calls: list[tuple[tuple[str, ...], dict[str, object]]] = []
 
         def run(command: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[str]:
             calls.append((command, kwargs))
+            if run_exception is not None:
+                raise run_exception
             return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
         reader = WindowsResourceReader(
@@ -158,6 +168,17 @@ class WindowsResourceReaderTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["capture_output"], True)
         self.assertEqual(calls[0][1]["text"], True)
         self.assertEqual(calls[0][1]["check"], False)
+        self.assertEqual(calls[0][1]["timeout"], 5.0)
+
+    def test_reader_converts_nvidia_timeout_to_required_telemetry_failure(self) -> None:
+        reader, _calls = self._reader(
+            "",
+            system_times=[(100, 200, 100)],
+            run_exception=subprocess.TimeoutExpired("nvidia-smi", 5.0),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "nvidia-smi timed out after 5.0 seconds"):
+            reader.sample(None, "idle_gate")
 
     def test_reader_rejects_missing_multiple_nonnumeric_or_failed_nvidia_output(self) -> None:
         cases = (
@@ -227,6 +248,64 @@ class ResourceSamplerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "resource sampler failed"):
             sampler.stop()
 
+    def test_sampler_stop_times_out_when_reader_does_not_return(self) -> None:
+        attempted = threading.Event()
+        release = threading.Event()
+
+        class BlockingReader:
+            def sample(self, child_pid: int | None, phase: str) -> ResourceSample:
+                attempted.set()
+                release.wait()
+                return _sample(cpu=2, gpu=3, ram=8000, vram=1000)
+
+        sampler = ResourceSampler(
+            BlockingReader(),
+            0.1,
+            lambda _row: None,
+            stop_timeout_seconds=0.01,
+        )
+        sampler.start()
+        self.assertTrue(attempted.wait(1.0))
+
+        try:
+            with self.assertRaisesRegex(TimeoutError, "resource sampler did not stop"):
+                sampler.stop()
+        finally:
+            release.set()
+            sampler.stop()
+
+    def test_sampler_deducts_read_and_callback_time_from_next_wait(self) -> None:
+        clock = _FakeTime()
+        finished = threading.Event()
+        waits: list[float] = []
+
+        class TimedReader:
+            def sample(self, child_pid: int | None, phase: str) -> ResourceSample:
+                clock.advance(0.03)
+                return _sample(cpu=2, gpu=3, ram=8000, vram=1000)
+
+        def on_sample(_row: ResourceSample) -> None:
+            clock.advance(0.02)
+
+        def wait(seconds: float) -> bool:
+            waits.append(seconds)
+            finished.set()
+            return True
+
+        sampler = ResourceSampler(
+            TimedReader(),
+            0.1,
+            on_sample,
+            monotonic=clock.monotonic,
+            wait=wait,
+        )
+        sampler.start()
+        self.assertTrue(finished.wait(1.0))
+        sampler.stop()
+
+        self.assertEqual(len(waits), 1)
+        self.assertAlmostEqual(waits[0], 0.05)
+
 
 class IdleGateTests(unittest.TestCase):
     def test_nearest_rank_p95_uses_the_nineteenth_of_twenty_values(self) -> None:
@@ -248,13 +327,14 @@ class IdleGateTests(unittest.TestCase):
             _sample(cpu=5, gpu=2, ram=8000, vram=1000),
         ]
         observed: list[ResourceSample] = []
+        clock = _FakeTime()
 
         accepted = wait_for_idle(
             _FakeReader(samples),
             thresholds,
             observed.append,
-            monotonic=_StepClock(),
-            sleep=lambda _seconds: None,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
         )
 
         self.assertEqual(len(observed), 6)
@@ -273,13 +353,14 @@ class IdleGateTests(unittest.TestCase):
             _sample(cpu=5, gpu=2, ram=8000, vram=1000),
             _sample(cpu=5, gpu=2, ram=8000, vram=1000),
         ]
+        clock = _FakeTime()
 
         accepted = wait_for_idle(
             _FakeReader(samples),
             thresholds,
             lambda _row: None,
-            monotonic=_StepClock(),
-            sleep=lambda _seconds: None,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
         )
 
         self.assertEqual(len(accepted), 2)
@@ -292,17 +373,73 @@ class IdleGateTests(unittest.TestCase):
             timeout_seconds=2.0,
         )
         observed: list[ResourceSample] = []
+        clock = _FakeTime()
 
         with self.assertRaisesRegex(TimeoutError, "idle resource window"):
             wait_for_idle(
                 _FakeReader([_sample(cpu=5, gpu=2, ram=8000, vram=1000)]),
                 thresholds,
                 observed.append,
-                monotonic=_StepClock(),
-                sleep=lambda _seconds: None,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
             )
 
         self.assertEqual(len(observed), 1)
+
+    def test_idle_wait_rechecks_timeout_after_a_blocking_sample(self) -> None:
+        thresholds = IdleThresholds(
+            sample_interval_seconds=0.1,
+            window_seconds=3.0,
+            timeout_seconds=2.0,
+        )
+        clock = _FakeTime()
+        observed: list[ResourceSample] = []
+
+        class SlowReader:
+            def sample(self, child_pid: int | None, phase: str) -> ResourceSample:
+                clock.advance(2.0)
+                return _sample(cpu=5, gpu=2, ram=8000, vram=1000)
+
+        with self.assertRaisesRegex(TimeoutError, "idle resource window"):
+            wait_for_idle(
+                SlowReader(),
+                thresholds,
+                observed.append,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+            )
+
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(clock.sleeps, [0.1])
+
+    def test_idle_wait_deducts_sampling_time_from_next_interval(self) -> None:
+        thresholds = IdleThresholds(
+            sample_interval_seconds=0.1,
+            window_seconds=0.2,
+            timeout_seconds=1.0,
+        )
+        clock = _FakeTime()
+
+        class TimedReader:
+            def sample(self, child_pid: int | None, phase: str) -> ResourceSample:
+                clock.advance(0.03)
+                return _sample(cpu=5, gpu=2, ram=8000, vram=1000)
+
+        def on_sample(_row: ResourceSample) -> None:
+            clock.advance(0.02)
+
+        accepted = wait_for_idle(
+            TimedReader(),
+            thresholds,
+            on_sample,
+            monotonic=clock.monotonic,
+            sleep=clock.sleep,
+        )
+
+        self.assertEqual(len(accepted), 2)
+        self.assertEqual(len(clock.sleeps), 2)
+        self.assertAlmostEqual(clock.sleeps[0], 0.1)
+        self.assertAlmostEqual(clock.sleeps[1], 0.05)
 
 
 if __name__ == "__main__":

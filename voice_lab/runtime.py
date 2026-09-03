@@ -20,6 +20,8 @@ _NVIDIA_SMI_COMMAND = (
     "--query-gpu=utilization.gpu,memory.used,memory.total,name,driver_version",
     "--format=csv,noheader,nounits",
 )
+_NVIDIA_SMI_TIMEOUT_SECONDS = 5.0
+_SAMPLER_STOP_TIMEOUT_SECONDS = 5.0
 _SHARED_GPU_SCRIPT = (
     "$ErrorActionPreference = 'Stop'; "
     "try { Get-Counter '\\GPU Adapter Memory(*)\\Shared Usage' "
@@ -260,7 +262,17 @@ class WindowsResourceReader:
 
     def _read_nvidia(self) -> tuple[float, float]:
         try:
-            result = self._run(_NVIDIA_SMI_COMMAND, capture_output=True, text=True, check=False)
+            result = self._run(
+                _NVIDIA_SMI_COMMAND,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_NVIDIA_SMI_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"nvidia-smi timed out after {_NVIDIA_SMI_TIMEOUT_SECONDS} seconds"
+            ) from error
         except OSError as error:
             raise RuntimeError(f"nvidia-smi could not start: {error}") from error
         if result.returncode != 0:
@@ -288,11 +300,18 @@ class ResourceSampler:
         reader: _ResourceReader,
         interval_seconds: float,
         on_sample: Callable[[ResourceSample], None],
+        *,
+        stop_timeout_seconds: float = _SAMPLER_STOP_TIMEOUT_SECONDS,
+        monotonic: Callable[[], float] = time.monotonic,
+        wait: Callable[[float], bool] | None = None,
     ) -> None:
         self._reader = reader
         self._interval_seconds = interval_seconds
         self._on_sample = on_sample
         self._stop = threading.Event()
+        self._stop_timeout_seconds = stop_timeout_seconds
+        self._monotonic = monotonic
+        self._wait = wait or self._stop.wait
         self._context_lock = threading.Lock()
         self._context: tuple[int | None, str] = (None, "unassigned")
         self._thread: threading.Thread | None = None
@@ -311,17 +330,26 @@ class ResourceSampler:
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join()
+            self._thread.join(timeout=self._stop_timeout_seconds)
+            if self._thread.is_alive():
+                raise TimeoutError(
+                    "resource sampler did not stop within "
+                    f"{self._stop_timeout_seconds} seconds"
+                )
         if self._error is not None:
             raise RuntimeError("resource sampler failed") from self._error
 
     def _run(self) -> None:
         try:
+            next_sample_at = self._monotonic()
             while not self._stop.is_set():
                 with self._context_lock:
                     child_pid, phase = self._context
                 self._on_sample(self._reader.sample(child_pid, phase))
-                self._stop.wait(self._interval_seconds)
+                now = self._monotonic()
+                next_sample_at = max(next_sample_at + self._interval_seconds, now)
+                if self._wait(max(next_sample_at - now, 0.0)):
+                    return
         except Exception as error:
             self._error = error
             self._stop.set()
@@ -346,15 +374,25 @@ def wait_for_idle(
     sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[ResourceSample, ...]:
     started = monotonic()
+    timeout_at = started + thresholds.timeout_seconds
     candidate_started = started
+    next_sample_at = started + thresholds.sample_interval_seconds
     candidate: list[ResourceSample] = []
     while True:
-        sleep(thresholds.sample_interval_seconds)
         now = monotonic()
-        if now - started >= thresholds.timeout_seconds:
+        sleep(max(next_sample_at - now, 0.0))
+        now = monotonic()
+        if now >= timeout_at:
             raise TimeoutError("timed out waiting for a continuous idle resource window")
         row = reader.sample(None, "idle_gate")
         on_sample(row)
+        now = monotonic()
+        if now >= timeout_at:
+            raise TimeoutError("timed out waiting for a continuous idle resource window")
+        next_sample_at = max(
+            next_sample_at + thresholds.sample_interval_seconds,
+            now,
+        )
         memory_ok = (
             row.ram_available_mib >= thresholds.available_ram_mib_min
             and row.dedicated_vram_mib <= thresholds.dedicated_vram_mib_max
