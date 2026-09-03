@@ -1,34 +1,48 @@
 {
   "items": [
-    {
-      "id": "owner-short-01",
-      "audio": "owner-short-01.wav",
-      "transcript": "mhm",
-      "expected_utterances": 1,
-      "source": "owner",
-      "tags": ["short"],
-      "expression": "neutral",
-      "intensity": 0.0
-    },
-    {
-      "id": "owner-hesitation-01",
-      "audio": "owner-hesitation-01.wav",
-      "transcript": "I was wondering actually tell me why the sky changes color",
-      "expected_utterances": 1,
-      "source": "owner",
-      "tags": ["hesitation", "mid_sentence_pause"],
-      "expression": "curious",
-      "intensity": 0.55
-    },
-    {
-      "id": "public-normal-01",
-      "audio": "public-normal-01.wav",
-      "transcript": "replace this with the clip's reference transcript",
-      "expected_utterances": 1,
-      "source": "common_voice",
-      "tags": ["public", "normal"],
-      "expression": "neutral",
-      "intensity": 0.0
-    }
-  ]
+    {"id": "owner-wake-01", "audio": "owner-wake-01.wav", "transcript": "Hey Vess, explain why the sky changes color.", "expected_utterances": 1, "source": "owner", "tags": ["wake", "ordinary"], "expression": "curious", "intensity": 0.55},
+    {"id": "owner-stop-01", "audio": "owner-stop-01.wav", "transcript": "Stop.", "expected_utterances": 1, "source": "owner", "tags": ["interrupt"], "expression": "neutral", "intensity": 0.0}
+  ],
+  "baseline": {
+    "protocol_version": 1,
+    "cold": [
+      {"trial_id": "cold-01", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "cold-02", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "cold-03", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "cold-04", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "cold-05", "audio_id": "owner-wake-01", "category": "ordinary"}
+    ],
+    "warm": [
+      {"trial_id": "direct-01", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-02", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-03", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-04", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-05", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-06", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-07", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-08", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-09", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "direct-10", "audio_id": "owner-wake-01", "category": "direct"},
+      {"trial_id": "ordinary-01", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-02", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-03", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-04", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-05", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-06", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-07", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-08", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-09", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "ordinary-10", "audio_id": "owner-wake-01", "category": "ordinary"},
+      {"trial_id": "multi-01", "audio_id": "owner-wake-01", "category": "multi_clause"},
+      {"trial_id": "multi-02", "audio_id": "owner-wake-01", "category": "multi_clause"},
+      {"trial_id": "multi-03", "audio_id": "owner-wake-01", "category": "multi_clause"},
+      {"trial_id": "multi-04", "audio_id": "owner-wake-01", "category": "multi_clause"},
+      {"trial_id": "multi-05", "audio_id": "owner-wake-01", "category": "multi_clause"},
+      {"trial_id": "interrupt-01", "audio_id": "owner-wake-01", "category": "interrupt", "interrupt_audio_id": "owner-stop-01", "interrupt_after_ms": 250},
+      {"trial_id": "interrupt-02", "audio_id": "owner-wake-01", "category": "interrupt", "interrupt_audio_id": "owner-stop-01", "interrupt_after_ms": 250},
+      {"trial_id": "interrupt-03", "audio_id": "owner-wake-01", "category": "interrupt", "interrupt_audio_id": "owner-stop-01", "interrupt_after_ms": 250},
+      {"trial_id": "interrupt-04", "audio_id": "owner-wake-01", "category": "interrupt", "interrupt_audio_id": "owner-stop-01", "interrupt_after_ms": 250},
+      {"trial_id": "interrupt-05", "audio_id": "owner-wake-01", "category": "interrupt", "interrupt_audio_id": "owner-stop-01", "interrupt_after_ms": 250}
+    ]
+  }
 }
