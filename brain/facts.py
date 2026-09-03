@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -110,7 +111,7 @@ class FactMemory:
     def known_keys(self) -> tuple[str, ...]:
         """Return stable fact keys for extraction updates and diagnostics."""
         try:
-            with sqlite3.connect(self._path, timeout=1.0) as connection:
+            with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
                 rows = connection.execute(
                     "SELECT key FROM facts ORDER BY key"
                 ).fetchall()
@@ -128,7 +129,7 @@ class FactMemory:
         if limit <= 0:
             return []
         try:
-            with sqlite3.connect(self._path, timeout=1.0) as connection:
+            with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
                 rows = connection.execute(
                     "SELECT key, value, source_text, created_at, updated_at FROM facts"
                 ).fetchall()
@@ -170,7 +171,7 @@ class FactMemory:
         self._thread.join()
 
     def _ensure_schema(self) -> None:
-        with sqlite3.connect(self._path, timeout=1.0) as connection:
+        with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS facts (

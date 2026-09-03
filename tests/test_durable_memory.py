@@ -10,6 +10,19 @@ from brain.memory import FactCandidate, FactMemory
 
 
 class DurableMemoryTests(unittest.TestCase):
+    def test_read_connections_release_database_before_directory_cleanup(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        root = Path(directory.name)
+        path = root / "memory.sqlite3"
+        memory = FactMemory(path, lambda _text, _known: [])
+        self.assertEqual(memory.known_keys(), ())
+        self.assertEqual(memory.relevant_facts("anything"), [])
+        memory.close()
+
+        directory.cleanup()
+
+        self.assertFalse(root.exists())
+
     def test_fact_persists_and_same_key_updates_without_duplicate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.sqlite3"
