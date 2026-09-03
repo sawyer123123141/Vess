@@ -21,6 +21,7 @@ _NVIDIA_SMI_COMMAND = (
     "--format=csv,noheader,nounits",
 )
 _NVIDIA_SMI_TIMEOUT_SECONDS = 5.0
+_NVIDIA_SMI_SAMPLE_INTERVAL_SECONDS = 1.0
 _SAMPLER_STOP_TIMEOUT_SECONDS = 5.0
 _SHARED_GPU_SCRIPT = (
     "$ErrorActionPreference = 'Stop'; "
@@ -194,6 +195,7 @@ class WindowsResourceReader:
         shared_gpu_reader: Callable[[], tuple[float | None, str | None]] | None = None,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
         utc_now: Callable[[], str] = _utc_timestamp,
+        gpu_clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if kernel32 is None:
             windll = getattr(ctypes, "windll", None)
@@ -206,6 +208,9 @@ class WindowsResourceReader:
         self._shared_gpu_reader = shared_gpu_reader or self._shared_counter
         self._monotonic_ns = monotonic_ns
         self._utc_now = utc_now
+        self._gpu_clock = gpu_clock
+        self._gpu_sampled_at: float | None = None
+        self._gpu_sample: tuple[float, float] | None = None
         self._previous_cpu: tuple[int, int] | None = None
 
     def sample(self, child_pid: int | None, phase: str) -> ResourceSample:
@@ -261,6 +266,13 @@ class WindowsResourceReader:
         return status.ullTotalPhys / _MIB, status.ullAvailPhys / _MIB
 
     def _read_nvidia(self) -> tuple[float, float]:
+        now = self._gpu_clock()
+        if (
+            self._gpu_sample is not None
+            and self._gpu_sampled_at is not None
+            and 0.0 <= now - self._gpu_sampled_at < _NVIDIA_SMI_SAMPLE_INTERVAL_SECONDS
+        ):
+            return self._gpu_sample
         try:
             result = self._run(
                 _NVIDIA_SMI_COMMAND,
@@ -287,7 +299,9 @@ class WindowsResourceReader:
             raise RuntimeError("nvidia-smi utilization and memory values must be numeric") from error
         if not all(math.isfinite(value) and value >= 0.0 for value in (gpu_percent, used_mib, total_mib)):
             raise RuntimeError("nvidia-smi utilization and memory values must be numeric and non-negative")
-        return gpu_percent, used_mib
+        self._gpu_sampled_at = now
+        self._gpu_sample = (gpu_percent, used_mib)
+        return self._gpu_sample
 
     def close(self) -> None:
         if self._shared_counter is not None:

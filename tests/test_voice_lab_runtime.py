@@ -210,6 +210,38 @@ class WindowsResourceReaderTests(unittest.TestCase):
         self.assertIsNone(row.shared_gpu_mib)
         self.assertEqual(row.shared_gpu_unavailable_reason, "shared counter is absent")
 
+    def test_reader_reuses_gpu_query_for_subsecond_resource_samples(self) -> None:
+        gpu_outputs = iter(
+            (
+                "7, 512, 8192, NVIDIA GeForce RTX 3070, 555.99\n",
+                "8, 520, 8192, NVIDIA GeForce RTX 3070, 555.99\n",
+            )
+        )
+
+        def run(command: tuple[str, ...], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 0, next(gpu_outputs), "")
+
+        reader = WindowsResourceReader(
+            kernel32=_FakeKernel32(
+                [(100, 200, 100), (140, 260, 140), (180, 320, 180)]
+            ),
+            run=run,
+            shared_gpu_reader=lambda: (256.0, None),
+            monotonic_ns=iter([10, 20, 30]).__next__,
+            utc_now=iter(
+                [
+                    "2026-09-03T00:00:00Z",
+                    "2026-09-03T00:00:00.500Z",
+                    "2026-09-03T00:00:01Z",
+                ]
+            ).__next__,
+            gpu_clock=iter([0.0, 0.5, 1.0]).__next__,
+        )
+
+        rows = [reader.sample(None, "idle_gate") for _ in range(3)]
+
+        self.assertEqual([row.gpu_percent for row in rows], [7.0, 7.0, 8.0])
+
 
 class ResourceSamplerTests(unittest.TestCase):
     def test_sampler_applies_latest_child_and_phase_context(self) -> None:
