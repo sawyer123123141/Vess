@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import asdict, dataclass
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import threading
@@ -53,6 +54,8 @@ class SessionDependencies:
     build_voice_runtime: Callable[..., object]
     make_animator: Callable[..., object]
     perf_counter: Callable[[], float] = time.perf_counter
+    perf_counter_ns: Callable[[], int] | None = None
+    wall_clock_ns: Callable[[], int] = time.time_ns
     timeout_clock: Callable[[], float] = time.monotonic
     timer_factory: Callable[[float, Callable[[], None]], object] = threading.Timer
 
@@ -164,6 +167,7 @@ class SessionDependencies:
             make_ollama_client=make_ollama_client,
             build_voice_runtime=build_voice_runtime,
             make_animator=make_animator,
+            perf_counter_ns=time.perf_counter_ns,
         )
 
 
@@ -188,6 +192,35 @@ class _NullEventLog:
         return None
 
 
+class _BoundaryTelemetry:
+    """Attach raw clocks at the exact silent-player publication boundary."""
+
+    def __init__(
+        self,
+        telemetry: TelemetrySink,
+        perf_counter_ns: Callable[[], int],
+        wall_clock_ns: Callable[[], int],
+    ) -> None:
+        self._telemetry = telemetry
+        self._perf_counter_ns = perf_counter_ns
+        self._wall_clock_ns = wall_clock_ns
+
+    def record(self, event: str, **payload: object) -> None:
+        if event == "silent_player_call":
+            payload = {
+                **payload,
+                "player_perf_counter_ns": self._perf_counter_ns(),
+                "first_silent_player_wall_ns": self._wall_clock_ns(),
+            }
+        self._telemetry.record(event, **payload)
+
+    def wait_for(self, predicate: Callable[..., bool], timeout_seconds: float):
+        return self._telemetry.wait_for(predicate, timeout_seconds)
+
+    def snapshot(self) -> tuple[dict[str, object], ...]:
+        return self._telemetry.snapshot()
+
+
 class BenchmarkSession:
     """Own one warm model graph and execute registered trials serially."""
 
@@ -201,8 +234,16 @@ class BenchmarkSession:
     ) -> None:
         self._config = config
         self._manifest = manifest
-        self._telemetry = telemetry
         self._dependencies = dependencies or SessionDependencies.production()
+        perf_counter_ns = self._dependencies.perf_counter_ns
+        if perf_counter_ns is None:
+            perf_counter_ns = lambda: round(self._dependencies.perf_counter() * 1_000_000_000)
+        self._perf_counter_ns = perf_counter_ns
+        self._telemetry = _BoundaryTelemetry(
+            telemetry,
+            perf_counter_ns,
+            self._dependencies.wall_clock_ns,
+        )
         self._items = {item.id: item for item in manifest.items}
         self._state = _TelemetryState(telemetry)
         self._runtime: object | None = None
@@ -263,7 +304,8 @@ class BenchmarkSession:
             )
             primary = self._require_item(trial.audio_id)
             samples = read_wav(primary)
-            started_at = self._dependencies.perf_counter()
+            submission_perf_counter_ns = self._perf_counter_ns()
+            started_at = submission_perf_counter_ns / 1_000_000_000.0
             self._call_before_deadline(
                 lambda: self._runtime.audio.handle_utterance(
                     samples,
@@ -288,6 +330,8 @@ class BenchmarkSession:
                 timer = self._schedule_interruption(
                     trial,
                     interrupt_item,
+                    primary_player,
+                    primary_generation,
                     deadline,
                 )
                 replacement_generation = self._wait_for_replacement_generation(
@@ -324,6 +368,7 @@ class BenchmarkSession:
                 primary,
                 events,
                 started_at,
+                submission_perf_counter_ns,
                 primary_player,
                 primary_generation,
                 target_generation,
@@ -396,6 +441,8 @@ class BenchmarkSession:
         self,
         trial: BaselineTrial,
         item: CorpusItem,
+        primary_player: dict[str, object],
+        primary_generation: int,
         deadline: float,
     ) -> object:
         assert trial.interrupt_after_ms is not None
@@ -421,11 +468,28 @@ class BenchmarkSession:
                     speech_ended_at=interrupted_at,
                     utterance_finalized_at=interrupted_at,
                 )
+                replacement_generation = self._active_generation()
+                if replacement_generation == primary_generation:
+                    raise RuntimeError("barge-in transcript did not submit a replacement generation")
+                self._telemetry.record(
+                    "interruption_submitted",
+                    primary_generation_id=primary_generation,
+                    replacement_generation_id=replacement_generation,
+                )
             except Exception as error:
                 self._telemetry.record("interruption_error", error=str(error))
 
         self._remaining(deadline, "interruption timer")
-        delay = float(trial.interrupt_after_ms) / 1000.0
+        player_at_ns = primary_player.get("player_perf_counter_ns")
+        if not _is_int(player_at_ns):
+            raise RuntimeError("primary silent-player call is missing its raw timestamp")
+        interrupt_at_ns = int(player_at_ns) + round(
+            float(trial.interrupt_after_ms) * 1_000_000.0
+        )
+        delay = max(
+            (interrupt_at_ns - self._perf_counter_ns()) / 1_000_000_000.0,
+            0.0,
+        )
         timer = self._dependencies.timer_factory(delay, interrupt)
         daemon = getattr(timer, "daemon", None)
         if daemon is not None:
@@ -444,10 +508,10 @@ class BenchmarkSession:
     ) -> int:
         events = self._wait_for_events(
             offset,
-            lambda rows: self._replacement_player_event(rows, primary_generation) is not None
+            lambda rows: self._replacement_submission_event(rows, primary_generation) is not None
             or any(row.get("event") == "interruption_error" for row in rows),
             deadline,
-            "replacement silent-player call",
+            "replacement generation submission",
         )
         interruption_error = next(
             (row for row in events if row.get("event") == "interruption_error"),
@@ -455,34 +519,34 @@ class BenchmarkSession:
         )
         if interruption_error is not None:
             raise RuntimeError(str(interruption_error.get("error", "interruption failed")))
-        replacement = self._replacement_player_event(events, primary_generation)
-        if replacement is None or not isinstance(replacement.get("generation_id"), int):
+        submission = self._replacement_submission_event(events, primary_generation)
+        if submission is None or not isinstance(
+            submission.get("replacement_generation_id"), int
+        ):
             raise RuntimeError("replacement generation is missing")
-        return int(replacement["generation_id"])
+        replacement_generation = int(submission["replacement_generation_id"])
+        if replacement_generation == primary_generation:
+            raise RuntimeError("replacement generation matches the primary generation")
+        self._wait_for_event(
+            offset,
+            lambda event: event.get("event") == "silent_player_call"
+            and event.get("generation_id") == replacement_generation,
+            deadline,
+            "replacement silent-player call",
+        )
+        return replacement_generation
 
     @staticmethod
-    def _replacement_player_event(
+    def _replacement_submission_event(
         events: tuple[dict[str, object], ...],
         primary_generation: int,
     ) -> dict[str, object] | None:
-        cancellation_index = next(
-            (
-                index
-                for index, event in enumerate(events)
-                if event.get("event") == "generation_cancelled"
-                and event.get("expected_generation") == primary_generation
-            ),
-            None,
-        )
-        if cancellation_index is None:
-            return None
         return next(
             (
                 event
-                for event in events[cancellation_index + 1 :]
-                if event.get("event") == "silent_player_call"
-                and isinstance(event.get("generation_id"), int)
-                and event.get("generation_id") != primary_generation
+                for event in events
+                if event.get("event") == "interruption_submitted"
+                and event.get("primary_generation_id") == primary_generation
             ),
             None,
         )
@@ -495,14 +559,17 @@ class BenchmarkSession:
         deadline: float,
     ) -> None:
         def complete(events: tuple[dict[str, object], ...]) -> bool:
-            names = {str(event.get("event")) for event in events}
             return (
                 any(
                     event.get("event") == "clause_paused"
                     and event.get("generation_id") == primary_generation
                     for event in events
                 )
-                and "barge_in_committed" in names
+                and any(
+                    event.get("event") == "barge_in_committed"
+                    and event.get("generation_id") == primary_generation
+                    for event in events
+                )
                 and any(
                     event.get("event") == "generation_cancelled"
                     and event.get("expected_generation") == primary_generation
@@ -513,7 +580,11 @@ class BenchmarkSession:
                     and event.get("generation_id") == replacement_generation
                     for event in events
                 )
-                and any(event.get("event") in _STALE_RELEASE_EVENTS for event in events)
+                and any(
+                    event.get("event") in _STALE_RELEASE_EVENTS
+                    and event.get("generation_id") == primary_generation
+                    for event in events
+                )
             )
 
         self._wait_for_events(
@@ -599,6 +670,7 @@ class BenchmarkSession:
         primary_item: CorpusItem,
         events: tuple[dict[str, object], ...],
         started_at: float,
+        submission_perf_counter_ns: int,
         primary_player: dict[str, object],
         primary_generation: int,
         target_generation: int,
@@ -717,10 +789,23 @@ class BenchmarkSession:
             if _is_number(first_synthesis.get("synthesis_ms")):
                 metrics["tts_first_synthesis_ms"] = float(first_synthesis["synthesis_ms"])
 
-        first_player_at = primary_player.get("timestamp")
-        if _is_number(first_player_at):
+        player_perf_counter_ns = primary_player.get("player_perf_counter_ns")
+        first_silent_player_wall_ns = primary_player.get("first_silent_player_wall_ns")
+        if (
+            primary_player.get("generation_id") == primary_generation
+            and _is_int(submission_perf_counter_ns)
+            and _is_int(player_perf_counter_ns)
+            and _is_int(first_silent_player_wall_ns)
+            and submission_perf_counter_ns >= 0
+            and int(player_perf_counter_ns) >= submission_perf_counter_ns
+            and int(first_silent_player_wall_ns) > 0
+        ):
+            metrics["submission_perf_counter_ns"] = submission_perf_counter_ns
+            metrics["player_perf_counter_ns"] = int(player_perf_counter_ns)
+            metrics["first_silent_player_wall_ns"] = int(first_silent_player_wall_ns)
             metrics["first_silent_player_ms"] = round(
-                max(float(first_player_at) - started_at, 0.0) * 1000.0,
+                (int(player_perf_counter_ns) - submission_perf_counter_ns)
+                / 1_000_000.0,
                 3,
             )
         drain = next(
@@ -766,6 +851,9 @@ class BenchmarkSession:
             "tts_worker_wait_ms",
             "tts_first_synthesis_ms",
             "first_silent_player_ms",
+            "submission_perf_counter_ns",
+            "player_perf_counter_ns",
+            "first_silent_player_wall_ns",
             "total_model_pipeline_ms",
             "render_p95_ms",
             "render_missed_deadlines",
@@ -805,6 +893,65 @@ def _is_number(value: object) -> bool:
     )
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+@contextmanager
+def _redirect_worker_stdout(
+    protocol_output: TextIO,
+    diagnostic_output: TextIO,
+):
+    """Reserve a duplicated protocol handle and route Python/native fd 1 to stderr."""
+
+    try:
+        protocol_fd = protocol_output.fileno()
+        diagnostic_fd = diagnostic_output.fileno()
+    except (AttributeError, OSError, ValueError):
+        with redirect_stdout(diagnostic_output):
+            yield protocol_output
+        return
+
+    protocol_output.flush()
+    diagnostic_output.flush()
+    saved_stdout_fd: int | None = None
+    dedicated_protocol_fd: int | None = None
+    dedicated_protocol: TextIO | None = None
+    redirected = False
+    try:
+        saved_stdout_fd = os.dup(1)
+        dedicated_protocol_fd = os.dup(protocol_fd)
+        encoding = getattr(protocol_output, "encoding", None) or "utf-8"
+        errors = getattr(protocol_output, "errors", None) or "strict"
+        dedicated_protocol = os.fdopen(
+            dedicated_protocol_fd,
+            "w",
+            encoding=encoding,
+            errors=errors,
+            newline="\n",
+        )
+        dedicated_protocol_fd = None
+        os.dup2(diagnostic_fd, 1)
+        redirected = True
+        with redirect_stdout(diagnostic_output):
+            yield dedicated_protocol
+    finally:
+        try:
+            if dedicated_protocol is not None:
+                dedicated_protocol.flush()
+        finally:
+            try:
+                if redirected and saved_stdout_fd is not None:
+                    os.dup2(saved_stdout_fd, 1)
+            finally:
+                if saved_stdout_fd is not None:
+                    os.close(saved_stdout_fd)
+                if dedicated_protocol is not None:
+                    dedicated_protocol.close()
+                elif dedicated_protocol_fd is not None:
+                    os.close(dedicated_protocol_fd)
+
+
 def worker_main(
     argv: Sequence[str] | None = None,
     *,
@@ -834,7 +981,7 @@ def worker_main(
         )
         protocol_output.flush()
 
-    with redirect_stdout(diagnostic_output):
+    with _redirect_worker_stdout(protocol_output, diagnostic_output) as protocol_output:
         try:
             config = deps.load_config()
             wake_variants = tuple(

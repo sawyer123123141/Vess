@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stdout
 from dataclasses import replace
 import io
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import time
@@ -70,6 +71,21 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertEqual(result.metrics["synthesized_sample_rate"], 24_000)
         self.assertEqual(result.metrics["synthesized_audio_seconds"], 0.1)
         self.assertEqual(result.metrics["primary_generation_id"], 1)
+        self.assertIn("submission_perf_counter_ns", result.metrics)
+        self.assertIn("player_perf_counter_ns", result.metrics)
+        self.assertIn("first_silent_player_wall_ns", result.metrics)
+        submission_ns = result.metrics["submission_perf_counter_ns"]
+        player_ns = result.metrics["player_perf_counter_ns"]
+        wall_ns = result.metrics["first_silent_player_wall_ns"]
+        self.assertIsInstance(submission_ns, int)
+        self.assertIsInstance(player_ns, int)
+        self.assertIsInstance(wall_ns, int)
+        self.assertLessEqual(submission_ns, player_ns)
+        self.assertGreater(wall_ns, 0)
+        self.assertEqual(
+            result.metrics["first_silent_player_ms"],
+            round((player_ns - submission_ns) / 1_000_000.0, 3),
+        )
 
     def test_multi_clause_trial_does_not_finish_until_generation_playback_drains(self) -> None:
         telemetry = TelemetrySink()
@@ -127,6 +143,7 @@ class VoiceLabSessionTests(unittest.TestCase):
             graph.candidate_at - graph.primary_player_at,
             0.02,
         )
+        self.assertLess(graph.candidate_at - graph.primary_player_at, 0.08)
         self.assertEqual(result.metrics["primary_generation_id"], 1)
         self.assertEqual(result.metrics["replacement_generation_id"], 3)
         names = [event["event"] for event in result.events]
@@ -134,6 +151,32 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertIn("barge_in_committed", names)
         self.assertIn("generation_cancelled", names)
         self.assertIn("stale_tts_skipped", names)
+
+    def test_delayed_player_observation_uses_remaining_registered_offset(self) -> None:
+        telemetry = DelayedObservationTelemetry(delay_seconds=0.06)
+        graph = FakeVoiceGraph(telemetry)
+        session = BenchmarkSession(
+            self.config,
+            self.manifest,
+            telemetry,
+            dependencies=fake_dependencies(graph),
+        )
+        session.start()
+        trial = BaselineTrial(
+            "interrupt-delayed-observation",
+            "wake",
+            "interrupt",
+            interrupt_audio_id="stop",
+            interrupt_after_ms=100.0,
+        )
+
+        result = session.run_trial(trial, timeout_seconds=1.0)
+        session.close()
+
+        observed_offset = graph.candidate_at - graph.primary_player_at
+        self.assertEqual(result.status, "completed", result.error)
+        self.assertGreaterEqual(observed_offset, 0.08)
+        self.assertLess(observed_offset, 0.14)
 
     def test_stale_primary_playback_does_not_satisfy_replacement_completion(self) -> None:
         telemetry = TelemetrySink()
@@ -166,6 +209,41 @@ class VoiceLabSessionTests(unittest.TestCase):
 
         self.assertFalse(runner.is_alive())
         self.assertEqual(results[0].status, "completed")
+        self.assertEqual(results[0].metrics["replacement_generation_id"], 3)
+
+    def test_wrong_generation_interruption_events_cannot_satisfy_completion(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry, wrong_generation_distractors=True)
+        session = BenchmarkSession(
+            self.config,
+            self.manifest,
+            telemetry,
+            dependencies=fake_dependencies(graph),
+        )
+        session.start()
+        trial = BaselineTrial(
+            "interrupt-wrong-generation",
+            "wake",
+            "interrupt",
+            interrupt_audio_id="stop",
+            interrupt_after_ms=10.0,
+        )
+        results = []
+        runner = threading.Thread(
+            target=lambda: results.append(session.run_trial(trial, timeout_seconds=1.0))
+        )
+        runner.start()
+        self.assertTrue(graph.distractors_emitted.wait(timeout=0.5))
+        time.sleep(0.08)
+        still_waiting = runner.is_alive()
+
+        graph.release_correct_events.set()
+        runner.join(timeout=0.5)
+        session.close()
+
+        self.assertTrue(still_waiting)
+        self.assertFalse(runner.is_alive())
+        self.assertEqual(results[0].status, "completed", results[0].error)
         self.assertEqual(results[0].metrics["replacement_generation_id"], 3)
 
     def test_trial_timeout_is_finite_and_returns_failed_result(self) -> None:
@@ -236,6 +314,49 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertIn("tts_worker_wait_ms", result.error or "")
         self.assertNotIn("tts_worker_wait_ms", result.metrics)
         self.assertNotIn("synthesized_rtf", result.metrics)
+
+    def test_negative_raw_player_timing_pair_fails_the_trial(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry)
+        dependencies = replace(
+            fake_dependencies(graph),
+            perf_counter_ns=SequenceClockNs(200_000_000, 100_000_000),
+            wall_clock_ns=lambda: 1_700_000_000_000_000_000,
+        )
+        session = BenchmarkSession(
+            self.config,
+            self.manifest,
+            telemetry,
+            dependencies=dependencies,
+        )
+        session.start()
+
+        result = session.run_trial(self.schedule.warm[10], timeout_seconds=1.0)
+        session.close()
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("submission_perf_counter_ns", result.error or "")
+        self.assertIn("player_perf_counter_ns", result.error or "")
+        self.assertNotIn("first_silent_player_ms", result.metrics)
+
+    def test_missing_raw_player_timing_pair_fails_the_trial(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry)
+        session = BenchmarkSession(
+            self.config,
+            self.manifest,
+            telemetry,
+            dependencies=fake_dependencies(graph),
+        )
+        session.start()
+        graph.telemetry = telemetry
+
+        result = session.run_trial(self.schedule.warm[10], timeout_seconds=1.0)
+        session.close()
+
+        self.assertEqual(result.status, "failed")
+        self.assertIn("first_silent_player_wall_ns", result.error or "")
+        self.assertNotIn("first_silent_player_ms", result.metrics)
 
     def test_start_avoids_audio_hardware_and_acknowledgement_and_close_is_ordered(self) -> None:
         telemetry = TelemetrySink()
@@ -308,8 +429,74 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertEqual([row["event"] for row in rows], ["ready", "trial_result", "closed"])
         self.assertEqual(rows[1]["result"]["status"], "completed")
+        worker_metrics = rows[1]["result"]["metrics"]
+        self.assertIn("submission_perf_counter_ns", worker_metrics)
+        self.assertIn("player_perf_counter_ns", worker_metrics)
+        self.assertIn("first_silent_player_wall_ns", worker_metrics)
         self.assertNotIn("incidental model output", stdout.getvalue())
         self.assertIn("incidental model output", stderr.getvalue())
+
+    def test_worker_redirects_native_descriptor_one_output_away_from_protocol(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry, native_write_on_start=True)
+        dependencies = fake_dependencies(graph)
+        stdin = io.StringIO(json.dumps({"command": "close"}) + "\n")
+
+        with (
+            tempfile.TemporaryFile(mode="w+b") as protocol_raw,
+            tempfile.TemporaryFile(mode="w+b") as diagnostic_raw,
+        ):
+            saved_stdout_fd = os.dup(1)
+            protocol = os.fdopen(
+                os.dup(protocol_raw.fileno()),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            )
+            diagnostic = os.fdopen(
+                os.dup(diagnostic_raw.fileno()),
+                "w",
+                encoding="utf-8",
+                newline="\n",
+            )
+            try:
+                sys.stdout.flush()
+                os.dup2(protocol_raw.fileno(), 1)
+                exit_code = worker_main(
+                    [
+                        "--worker",
+                        "--manifest",
+                        str(self.manifest_path),
+                        "--phase",
+                        "warm",
+                    ],
+                    stdin=stdin,
+                    stdout=protocol,
+                    stderr=diagnostic,
+                    dependencies=dependencies,
+                    timeout_seconds=1.0,
+                )
+                protocol.flush()
+                diagnostic.flush()
+                os.write(1, b"restored stdout\n")
+            finally:
+                os.dup2(saved_stdout_fd, 1)
+                os.close(saved_stdout_fd)
+                protocol.close()
+                diagnostic.close()
+
+            protocol_raw.seek(0)
+            protocol_lines = protocol_raw.read().decode("utf-8").splitlines()
+            diagnostic_raw.seek(0)
+            diagnostic_text = diagnostic_raw.read().decode("utf-8")
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(protocol_lines[-1], "restored stdout")
+        worker_lines = protocol_lines[:-1]
+        self.assertTrue(all(line.startswith("{") for line in worker_lines))
+        rows = [json.loads(line) for line in worker_lines]
+        self.assertEqual([row["event"] for row in rows], ["ready", "closed"])
+        self.assertIn("native model output", diagnostic_text)
 
 
 class ProductionSessionDependenciesTests(unittest.TestCase):
@@ -461,6 +648,22 @@ class RecordingTelemetry(TelemetrySink):
         return super().wait_for(predicate, timeout_seconds)
 
 
+class DelayedObservationTelemetry(TelemetrySink):
+    def __init__(self, *, delay_seconds: float) -> None:
+        super().__init__()
+        self.delay_seconds = delay_seconds
+        self.delayed = False
+
+    def wait_for(self, predicate, timeout_seconds):
+        events = super().wait_for(predicate, timeout_seconds)
+        if not self.delayed and any(
+            event.get("event") == "silent_player_call" for event in events
+        ):
+            self.delayed = True
+            time.sleep(self.delay_seconds)
+        return events
+
+
 class ManualClock:
     def __init__(self) -> None:
         self.value = 100.0
@@ -475,6 +678,18 @@ class ManualClock:
             self.value += seconds
 
 
+class SequenceClockNs:
+    def __init__(self, *values: int) -> None:
+        self.values = list(values)
+        self.lock = threading.Lock()
+
+    def __call__(self) -> int:
+        with self.lock:
+            if len(self.values) > 1:
+                return self.values.pop(0)
+            return self.values[0]
+
+
 class FakeVoiceGraph:
     def __init__(
         self,
@@ -485,8 +700,10 @@ class FakeVoiceGraph:
         hold_replacement: bool = False,
         omit_drain: bool = False,
         omit_synthesis_timing: bool = False,
+        wrong_generation_distractors: bool = False,
         close_order: list[str] | None = None,
         print_on_start: bool = False,
+        native_write_on_start: bool = False,
     ) -> None:
         self.telemetry = telemetry
         self.response = response
@@ -494,13 +711,17 @@ class FakeVoiceGraph:
         self.hold_replacement = hold_replacement
         self.omit_drain = omit_drain
         self.omit_synthesis_timing = omit_synthesis_timing
+        self.wrong_generation_distractors = wrong_generation_distractors
         self.close_order = close_order
         self.print_on_start = print_on_start
+        self.native_write_on_start = native_write_on_start
         self.close_release: threading.Event | None = None
         self.release_drain = threading.Event()
         self.release_replacement = threading.Event()
         self.first_player_call = threading.Event()
         self.stale_drain_emitted = threading.Event()
+        self.distractors_emitted = threading.Event()
+        self.release_correct_events = threading.Event()
         self.calls: list[str] = []
         self.primary_player_at = 0.0
         self.candidate_at = 0.0
@@ -602,6 +823,8 @@ class FakeVoice:
         self.starts += 1
         if self.graph.print_on_start:
             print("incidental model output")
+        if self.graph.native_write_on_start:
+            os.write(1, b"native model output\n")
 
     def prepare_acknowledgement(self) -> None:
         self.acknowledgement_prepares += 1
@@ -658,6 +881,45 @@ class FakeAudio:
         self.utterance_ids.append(_sample_id(samples))
         assert self.graph.state is not None
         self.graph.state.record_debug("transcript", transcript="Stop", source="barge_in")
+        if self.graph.wrong_generation_distractors:
+            self.graph.telemetry.record(
+                "generation_cancelled",
+                expected_generation=1,
+                replacement_generation=2,
+                reason="barge_in",
+            )
+            self.graph.telemetry.record(
+                "barge_in_committed",
+                generation_id=999,
+                generation_cancelled=True,
+                transcript="wrong",
+            )
+            self.graph.telemetry.record(
+                "stale_tts_skipped",
+                generation_id=999,
+                stage="prepared",
+            )
+            self.graph.emit_generation(999, "Wrong.")
+            self.graph.distractors_emitted.set()
+            self.graph.release_correct_events.wait(timeout=0.5)
+            self.graph.state.update_debug(active_generation=3)
+            self.graph.telemetry.record(
+                "barge_in_committed",
+                generation_id=1,
+                generation_cancelled=True,
+                transcript="Stop",
+            )
+            self.graph.telemetry.record(
+                "stale_tts_skipped",
+                generation_id=1,
+                stage="prepared",
+            )
+            threading.Thread(
+                target=lambda: self.graph.emit_generation(3, "Okay.", replacement=True),
+                daemon=True,
+            ).start()
+            return
+        self.graph.state.update_debug(active_generation=3)
         self.graph.telemetry.record(
             "barge_in_committed",
             generation_id=1,
