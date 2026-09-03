@@ -187,6 +187,19 @@ class VoiceLabCorpusTests(unittest.TestCase):
         assert changed.baseline is not None
         self.assertNotEqual(canonical_schedule_hash(first.baseline), canonical_schedule_hash(changed.baseline))
         self.assertNotEqual(canonical_manifest_hash(first), canonical_manifest_hash(changed))
+
+    def test_canonical_manifest_hash_supports_external_relative_audio_names(self) -> None:
+        payload = self._baseline_payload()
+        items = payload["items"]
+        assert isinstance(items, list)
+        items[0] = {**items[0], "audio": "../shared/wake.wav"}
+        items[1] = {**items[1], "audio": "../shared/stop.wav"}
+
+        first = load_corpus_manifest(self._write_manifest(payload), require_baseline=True)
+        second = load_corpus_manifest(self._write_manifest(payload), require_baseline=True)
+
+        self.assertEqual(canonical_manifest_hash(first), canonical_manifest_hash(second))
+
     def test_manifest_resolves_audio_and_defaults_performance(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

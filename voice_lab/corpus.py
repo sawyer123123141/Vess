@@ -22,6 +22,7 @@ class CorpusItem:
     tags: tuple[str, ...] = ()
     expression: str = "neutral"
     intensity: float = 0.0
+    audio_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,9 @@ def load_corpus_manifest(
         audio_value = str(raw.get("audio", "")).strip()
         if not audio_value:
             raise ValueError(f"corpus item {item_id} requires audio")
+        audio_name = Path(audio_value)
+        if audio_name.is_absolute():
+            raise ValueError(f"corpus item {item_id} audio must be relative to the manifest")
         transcript = str(raw.get("transcript", ""))
         expected = int(raw.get("expected_utterances", 1))
         if expected < 1:
@@ -99,13 +103,14 @@ def load_corpus_manifest(
         items.append(
             CorpusItem(
                 id=item_id,
-                audio_path=(manifest_path.parent / audio_value).resolve(),
+                audio_path=(manifest_path.parent / audio_name).resolve(),
                 transcript=transcript,
                 expected_utterances=expected,
                 source=str(raw.get("source", "local")).strip() or "local",
                 tags=tuple(str(tag) for tag in tags_value),
                 expression=str(raw.get("expression", "neutral")).strip() or "neutral",
                 intensity=intensity,
+                audio_name=audio_name.as_posix(),
             )
         )
     baseline = _load_baseline(
@@ -242,7 +247,7 @@ def canonical_manifest_hash(manifest: CorpusManifest) -> str:
             "items": [
                 {
                     "id": item.id,
-                    "audio": item.audio_path.relative_to(manifest.path.parent).as_posix(),
+                    "audio": item.audio_name,
                     "transcript": item.transcript,
                     "expected_utterances": item.expected_utterances,
                     "source": item.source,
