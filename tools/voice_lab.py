@@ -7,7 +7,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
-from typing import Any
+from typing import Any, Sequence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +59,17 @@ def build_parser() -> argparse.ArgumentParser:
     cancel.add_argument("--expression", default="neutral")
     cancel.add_argument("--intensity", type=float, default=0.0)
     cancel.add_argument("--warmup-text", default="Ready.")
+
+    record = subparsers.add_parser("record", help="record owner corpus WAV files")
+    record.add_argument("--manifest", type=Path, required=True)
+    record.add_argument("--replace", action="store_true")
+
+    baseline = subparsers.add_parser("baseline", help="run the reproducible voice baseline")
+    baseline.add_argument("--manifest", type=Path, required=True)
+    modes = baseline.add_mutually_exclusive_group()
+    modes.add_argument("--dry-run", action="store_true")
+    modes.add_argument("--smoke", action="store_true")
+    baseline.add_argument("--intended-variable")
     return parser
 
 
@@ -182,17 +193,68 @@ def _run_cancel(args: argparse.Namespace) -> int:
     return 0 if all(row["status"] in {"cancelled", "completed_before_cancel"} for row in rows) else 1
 
 
-def main() -> int:
-    args = build_parser().parse_args()
-    if args.command == "endpoint":
-        return _run_endpoint(args)
-    if args.command == "whisper":
-        return _run_whisper(args)
-    if args.command == "tts":
-        return _run_tts(args)
-    if args.command == "cancel":
-        return _run_cancel(args)
-    raise RuntimeError(f"unknown Voice Lab command: {args.command}")
+def _run_record(args: argparse.Namespace) -> int:
+    from voice_lab.corpus import load_corpus_manifest
+    from voice_lab.recording import record_owner_corpus
+
+    config = _load_config()
+    audio_settings = config.get("audio", {})
+    if not isinstance(audio_settings, dict):
+        raise ValueError("config audio section must be an object")
+    manifest = load_corpus_manifest(_manifest_path(args.manifest))
+    results = record_owner_corpus(
+        manifest,
+        audio_settings,
+        replace=bool(args.replace),
+    )
+    print(
+        "recording: "
+        + ", ".join(f"{name}={value}" for name, value in sorted(results.items()))
+    )
+    return 0
+
+
+def _run_baseline(args: argparse.Namespace) -> int:
+    from voice_lab.supervisor import run_baseline
+
+    mode = "dry_run" if args.dry_run else "hardware_smoke" if args.smoke else "full"
+    code, attempt = run_baseline(
+        ROOT,
+        _manifest_path(args.manifest),
+        mode,
+        intended_variable=args.intended_variable,
+    )
+    print(f"baseline: {'valid' if code == 0 else 'failed'}")
+    print(f"artifacts: {attempt.resolve()}")
+    return code
+
+
+def _manifest_path(value: Path | str) -> Path:
+    path = Path(value)
+    return path.resolve() if path.is_absolute() else (ROOT / path).resolve()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "endpoint":
+            return _run_endpoint(args)
+        if args.command == "whisper":
+            return _run_whisper(args)
+        if args.command == "tts":
+            return _run_tts(args)
+        if args.command == "cancel":
+            return _run_cancel(args)
+        if args.command == "record":
+            return _run_record(args)
+        if args.command == "baseline":
+            return _run_baseline(args)
+        raise RuntimeError(f"unknown Voice Lab command: {args.command}")
+    except (ValueError, RuntimeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
