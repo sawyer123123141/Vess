@@ -83,6 +83,8 @@ trials. Warm coverage is ten direct, ten ordinary, five multi-clause, and five
 interruption trials. Ordering and interruption offsets are committed before
 results are collected. The runner rejects missing corpus IDs, wrong category
 counts, duplicate `trial_id` values, and invalid interruption fields.
+Every primary scheduled transcript begins with one configured wake phrase so
+the recorded WAV crosses the same production wake gate as live speech.
 
 ## Architecture
 
@@ -94,8 +96,12 @@ counts, duplicate `trial_id` values, and invalid interruption fields.
 - `voice_lab/tts.py` — cancellable-engine timing helpers
 - `voice_lab/runtime.py` — stdlib-only Windows CPU, RAM, dedicated/shared GPU,
   and process resource samples plus the idle gate
-- `voice_lab/session.py` — fixed-schedule orchestration, benchmark adapters,
-  append-only evidence, summaries, and child-process lifecycle
+- `voice_lab/evidence.py` — append-only attempt artifacts, deterministic
+  summaries, completeness checks, and comparison compatibility
+- `voice_lab/adapters.py` — silent real-time playback and render-timing probes
+- `voice_lab/session.py` — one model-process pipeline session and trial execution
+- `voice_lab/supervisor.py` — preflight, lock ownership, resource sampling,
+  cold/warm child-process lifecycle, timeouts, and cleanup
 - `voice_lab/recording.py` — one-time owner-corpus capture and WAV validation
 - `tools/voice_lab.py` — subcommands and JSON/console output
 
@@ -112,6 +118,7 @@ python tools/voice_lab.py tts --engine chatterbox_turbo --runs 3
 python tools/voice_lab.py cancel --engine chatterbox_turbo --text "This is a deliberately longer synthesis request." --after-ms 50 100 250 500
 python tools/voice_lab.py record --manifest voice_corpus/manifest.json
 python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json
+python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json --smoke
 python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json --dry-run
 ```
 
@@ -121,7 +128,11 @@ Every command writes machine-readable JSON under `artifacts/voice-lab/<experimen
 `baseline --dry-run` performs every preflight and schedule validation that does
 not require loading a model. The ordinary `baseline` command owns the complete
 run and defaults to a 900-second idle timeout; it does not expose flags for
-changing trial counts after a comparison series begins.
+changing trial counts after a comparison series begins. `baseline --smoke`
+runs the first cold row plus the first registered direct, multi-clause, and
+interruption warm rows. It labels the attempt `hardware_smoke`, is never a
+comparison baseline, and exists only as the acceptance gate before the full
+five-cold/thirty-warm run.
 
 ## Owner-corpus recording
 
