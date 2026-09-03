@@ -39,6 +39,7 @@ from .runtime import IdleThresholds, ResourceSampler, WindowsResourceReader, wai
 _OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
 _PROCESS_TIMEOUT_SECONDS = 5.0
 _CHILD_MESSAGE_TIMEOUT_SECONDS = 300.0
+_OFFLINE_PROBE_TIMEOUT_SECONDS = 120.0
 
 
 class BaselineMode(str, Enum):
@@ -676,7 +677,7 @@ def _production_child_import_probe(root: Path, config: dict[str, object], enviro
         capture_output=True,
         text=True,
         check=False,
-        timeout=30,
+        timeout=_OFFLINE_PROBE_TIMEOUT_SECONDS,
     )
     if result.returncode != 0:
         raise RuntimeError(f"offline child import probe failed: {result.stderr.strip()}")

@@ -6,12 +6,19 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import wave
 
 from voice_lab.runtime import ResourceSample
-from voice_lab.supervisor import SupervisorDependencies, _close_child, run_baseline
+from voice_lab.supervisor import (
+    SupervisorDependencies,
+    _close_child,
+    _production_child_import_probe,
+    run_baseline,
+)
 
 
 class _Sampler:
@@ -223,6 +230,18 @@ class SupervisorTests(unittest.TestCase):
         environment = json.loads((attempt / "environment.json").read_text())
         self.assertEqual(environment["dirty_paths"], ["voice_corpus/manifest.json"])
         self.assertEqual(json.loads((attempt / "summary.json").read_text())["cleanup_status"], "complete")
+
+    def test_offline_probe_allows_slow_constructor_imports(self) -> None:
+        def simulated_probe(command, **kwargs):
+            timeout = kwargs["timeout"]
+            if timeout < 60:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with mock.patch(
+            "voice_lab.supervisor.subprocess.run", side_effect=simulated_probe
+        ):
+            _production_child_import_probe(self.root, _config(), {})
 
     def test_preexisting_ollama_server_is_never_stopped(self) -> None:
         owned_server = _Process("serve", 77, 0)
