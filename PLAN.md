@@ -434,13 +434,19 @@ does not download or silently resample them.
 
 Current voice work order:
 
-1. **Voice Lab** — repeatable endpoint, Whisper, TTS, and cancellation tests.
-2. **Expressive TTS** — the existing per-clause `PerformanceCue(expression,
+1. **Automated Voice Lab baseline** — record the fixed owner corpus once, pass
+   dry-run preflight, pass the 1-cold/3-warm hardware smoke, preserve the full
+   5-cold/30-warm attempt, then do one ordinary live mic/speaker check. A failed
+   attempt stays as evidence; it is never repaired by selectively rerunning
+   rows.
+2. **Voice Lab experiments** — repeatable endpoint, Whisper, TTS, and
+   cancellation comparisons use that accepted baseline and identical inputs.
+3. **Expressive TTS** — the existing per-clause `PerformanceCue(expression,
    intensity)` must drive spoken delivery as well as the face. Do not create a
    second emotion classifier just for speech. Expression must remain subtle;
    paralinguistic tags or stronger delivery are chosen only when the cue and
    line warrant them, not mechanically for every mood.
-3. **Endpointing / Whisper / TTS optimization** — compare candidates against
+4. **Endpointing / Whisper / TTS optimization** — compare candidates against
    the same corpus and real-hardware distributions before changing defaults.
 
 Expressive speech is judged with both objective Voice Lab metrics and human

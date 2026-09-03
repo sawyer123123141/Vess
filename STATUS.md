@@ -2,6 +2,42 @@
 
 Update this at the end of every session. Newest at the top.
 
+## Automated Voice Lab baseline — implementation complete, hardware acceptance pending
+
+The repeatable baseline harness is implemented on
+`codex/automated-voice-lab-implementation`. It validates and hashes a fixed
+owner corpus, captures immutable environment/resource evidence, runs the real
+production voice graph through a silent player, supervises cold and warm child
+processes, and exposes `record`, `baseline --dry-run`, `baseline --smoke`, and
+the full baseline command. It never edits `config.json`, closes unrelated
+applications, or treats silent-player publication as physical DAC onset.
+
+### Acceptance ledger
+
+- [x] Automated unit verification: **386/386 passed** on 2026-09-03.
+- [x] Compile verification: `python -m compileall -q brain voice_lab tools
+  perception output` exited 0 on 2026-09-03; `git diff --check` was also clean.
+- [x] Safe target-machine dry-run path exercised without model/audio startup.
+  Expected failure because the example owner WAV has not been recorded:
+  `artifacts/voice-lab/baseline/20260903T230359Z-00e89a898e2440038873bc58f170cb35/`.
+- [ ] Copy `manifest.example.json` to the untracked `manifest.json` and record
+  the owner WAVs. Artifact path: not created yet.
+- [ ] Pass target-machine dry-run with `summary.json` `valid=true` and no
+  `failure.json`. Artifact path: not created yet.
+- [ ] Pass hardware smoke with exactly 1 completed cold and 3 completed warm
+  trials, no missing metrics, and complete cleanup. Artifact path: not created
+  yet.
+- [ ] Pass the full baseline with exactly 5 completed cold and 30 completed
+  warm trials, `summary.json` `valid=true`, no `failure.json`, and complete
+  cleanup. Artifact path: not created yet.
+- [ ] Perform one ordinary live Vess check: configured microphone wakes Vess,
+  speaker output is audible, one interruption pauses/replaces speech, and the
+  face remains responsive. Pass/fail and timestamp: not run.
+
+No latency winner or optimized setting is claimed. Hardware work remains
+unchecked until those exact attempts are run in order and their artifact paths
+are recorded here.
+
 ## Step 7 done — conservative unprompted triggers, live-camera gated
 
 Vess can now initiate one short line on its own after a meaningful presence or

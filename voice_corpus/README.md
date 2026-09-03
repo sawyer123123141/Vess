@@ -69,6 +69,72 @@ See `manifest.example.json` for a complete example.
 
 ## Commands
 
+### Reproducible baseline sequence
+
+Run these from the repository root, in order. Recording is the only interactive
+step and is normally done once; omit `--replace` so existing owner WAVs cannot
+be overwritten accidentally.
+
+```powershell
+Copy-Item voice_corpus/manifest.example.json voice_corpus/manifest.json
+python tools/voice_lab.py record --manifest voice_corpus/manifest.json
+python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json --dry-run
+python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json --smoke
+python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json
+```
+
+`record` exits 0 after every owner row was recorded or deliberately skipped.
+Bad/empty/clipped captures are rejected before replacement. Use `--replace`
+only when you intentionally want to rerecord existing owner WAVs.
+
+`--dry-run` validates the manifest, WAV format, clean tracked tree (a local
+`config.json` change is allowed), required executables, installed Ollama model,
+offline model caches, and artifact writes. Exit 0 means preflight is valid. It
+does not start a model child, wait for an idle window, play sound, or run a
+trial.
+
+`--smoke` runs one cold trial plus the first registered direct, multi-clause,
+and interruption trials in one warm child. Exit 0 requires all four trials and
+cleanup to validate. Only then run the command without a mode flag: the full
+baseline uses five separate cold children and one warm child containing all 30
+registered warm trials. Exit 0 requires all 35 trials and cleanup to validate.
+
+Every attempt is preserved under
+`artifacts/voice-lab/baseline/<UTC timestamp>-<run id>/`:
+
+- `environment.json` — immutable inputs, hashes, versions, hardware, Git state,
+  mode, and thresholds
+- `resources.csv` — idle-gate and continuous CPU/RAM/GPU samples
+- `trials.jsonl` — append-only scheduled/started/completed/failed trial events
+- `summary.json` — distributions, completion counts, and `valid`
+
+A failed attempt also has `failure.json`. Common non-zero categories are a
+missing/invalid WAV, dirty tracked file other than `config.json`, absent local
+model/cache or executable, lock conflict, contaminated idle window, child/trial
+failure, missing clock metric, evidence mismatch, or cleanup failure. Never
+delete or selectively rerun rows to hide a failed attempt; fix the cause and
+start a new run ID.
+
+The latency boundary is `silent_player_call`: the moment production PCM reaches
+the lab's silent real-time player. It is deliberately not labeled DAC onset,
+because the repeatable benchmark opens no speaker device. After a valid full
+baseline, start ordinary Vess once and confirm the configured microphone,
+audible speaker playback, interruption replacement, and responsive face. That
+single live check covers physical behavior the headless metric cannot.
+
+The supervisor does not close unrelated applications to manufacture a score.
+It waits for the registered idle window instead. It stops only the configured
+Ollama model before a cold trial, terminates only child processes it created,
+and stops `ollama serve` only if it started that server itself.
+
+To compare an intentional config change, label it explicitly, for example:
+
+```powershell
+python tools/voice_lab.py baseline --manifest voice_corpus/manifest.json --intended-variable voice.engine
+```
+
+All other inputs must remain compatible between attempts.
+
 Endpoint sweep:
 
 ```powershell
