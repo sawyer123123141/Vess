@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace as replace_item
 import math
 import os
 from pathlib import Path
+import tempfile
 import threading
 from typing import Callable
 import wave
@@ -117,13 +118,16 @@ def record_owner_corpus(
 
             results["failed_validation"] += 1
             output(f"Capture rejected: {error}")
-            retry = input_fn("Press R to retry or S to skip: ").strip().lower()
-            if retry == "r":
-                continue
+            while True:
+                retry = input_fn("Press R to retry or S to skip: ").strip().lower()
+                if retry == "r":
+                    break
+                if retry == "s":
+                    results["skipped_operator"] += 1
+                    break
+                output("R retries; S skips this item.")
             if retry == "s":
-                results["skipped_operator"] += 1
                 break
-            output("R retries; S skips this item.")
     return results
 
 
@@ -148,24 +152,33 @@ def _capture_validation_error(result: CaptureResult, audio_settings: dict[str, o
 
 def _write_validated_wav(item: CorpusItem, samples: np.ndarray, sample_rate: int, replace: bool) -> None:
     destination = Path(item.audio_path)
-    temporary = destination.with_name(f"{destination.name}.tmp.wav")
+    temporary: Path | None = None
+    descriptor: int | None = None
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if temporary.exists():
-            temporary.unlink()
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{destination.name}.",
+            suffix=".tmp.wav",
+            dir=destination.parent,
+        )
+        temporary = Path(temporary_name)
         pcm16 = np.rint(
             np.clip(np.asarray(samples, dtype=np.float32).reshape(-1), -1.0, 32767.0 / 32768.0) * 32768.0
         ).astype("<i2")
-        with wave.open(str(temporary), "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(sample_rate)
-            wav.writeframes(pcm16.tobytes())
+        with os.fdopen(descriptor, "wb") as raw_wav:
+            descriptor = None
+            with wave.open(raw_wav, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(sample_rate)
+                wav.writeframes(pcm16.tobytes())
         read_wav(replace_item(item, audio_path=temporary), sample_rate=sample_rate)
         if destination.exists() and not replace:
             raise ValueError(f"destination appeared while recording: {destination}")
         os.replace(temporary, destination)
     except Exception:
-        if temporary.exists():
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary is not None and temporary.exists():
             temporary.unlink()
         raise
