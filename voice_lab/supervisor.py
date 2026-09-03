@@ -129,7 +129,8 @@ def preflight(
     }
     git_sha, git_status = dependencies.git_snapshot(Path(root))
     dirty_paths = _dirty_paths(git_status)
-    disallowed = [path for path in dirty_paths if path != "config.json"]
+    tracked_dirty_paths = _dirty_paths(git_status, tracked_only=True)
+    disallowed = [path for path in tracked_dirty_paths if path != "config.json"]
     if disallowed:
         raise RuntimeError(
             "tracked worktree changes are not allowed: " + ", ".join(disallowed)
@@ -197,6 +198,7 @@ def run_baseline(
     trial_events: list[dict[str, object]] = []
     failure: tuple[str, str, str] | None = None
     cleanup_errors: list[str] = []
+    summary_payload: dict[str, object] | None = None
 
     try:
         _acquire_lock(lock_path, run_id)
@@ -223,7 +225,7 @@ def run_baseline(
 
         normalized_mode = _mode(mode)
         if normalized_mode is BaselineMode.DRY_RUN:
-            store.write_summary({"mode": normalized_mode.value, "valid": True, "trials": 0})
+            summary_payload = {"mode": normalized_mode.value, "valid": True, "trials": 0}
         else:
             if not deps.ollama_server_running():
                 owned_server = deps.start_ollama_server()
@@ -277,13 +279,11 @@ def run_baseline(
             )
             if validation_errors:
                 raise RuntimeError("; ".join(validation_errors))
-            store.write_summary(
-                {
-                    "mode": normalized_mode.value,
-                    "valid": True,
-                    **summarize_trials(trial_events),
-                }
-            )
+            summary_payload = {
+                "mode": normalized_mode.value,
+                "valid": True,
+                **summarize_trials(trial_events),
+            }
         return_code = 0
     except KeyboardInterrupt:
         failure = failure or ("interrupted", "baseline interrupted", "supervisor")
@@ -326,9 +326,12 @@ def run_baseline(
                 {
                     "mode": mode,
                     "valid": False,
+                    "cleanup_status": "failed" if cleanup_errors else "complete",
                     **summarize_trials(trial_events),
                 }
             )
+        elif summary_payload is not None:
+            store.write_summary({**summary_payload, "cleanup_status": "complete"})
     return return_code, store.path
 
 
@@ -516,10 +519,12 @@ def _mapping(config: dict[str, object], key: str) -> dict[str, object]:
     return value
 
 
-def _dirty_paths(status: str) -> list[str]:
+def _dirty_paths(status: str, *, tracked_only: bool = False) -> list[str]:
     paths: list[str] = []
     for line in status.splitlines():
         if len(line) < 4:
+            continue
+        if tracked_only and line[:2] == "??":
             continue
         value = line[3:].strip()
         if " -> " in value:

@@ -210,6 +210,20 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue((attempt / "failure.json").exists())
         self.assertTrue((attempt / "trials.jsonl").exists())
 
+    def test_untracked_local_manifest_does_not_fail_git_gate(self) -> None:
+        code, attempt = run_baseline(
+            self.root,
+            self.manifest_path,
+            "dry_run",
+            dependencies=self.dependencies(
+                git_snapshot=lambda _root: ("abc123", "?? voice_corpus/manifest.json\n")
+            ),
+        )
+        self.assertEqual(code, 0)
+        environment = json.loads((attempt / "environment.json").read_text())
+        self.assertEqual(environment["dirty_paths"], ["voice_corpus/manifest.json"])
+        self.assertEqual(json.loads((attempt / "summary.json").read_text())["cleanup_status"], "complete")
+
     def test_preexisting_ollama_server_is_never_stopped(self) -> None:
         owned_server = _Process("serve", 77, 0)
         code, _attempt = run_baseline(

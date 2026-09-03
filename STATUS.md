@@ -14,7 +14,7 @@ applications, or treats silent-player publication as physical DAC onset.
 
 ### Acceptance ledger
 
-- [x] Automated unit verification: **386/386 passed** on 2026-09-03.
+- [x] Automated unit verification: **387/387 passed** on 2026-09-03.
 - [x] Compile verification: `python -m compileall -q brain voice_lab tools
   perception output` exited 0 on 2026-09-03; `git diff --check` was also clean.
 - [x] Safe target-machine dry-run path exercised without model/audio startup.
