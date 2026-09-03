@@ -20,6 +20,7 @@ _RESOURCE_COLUMNS = tuple(ResourceSample.__dataclass_fields__)
 _TERMINAL_SUCCESS_EVENTS = frozenset(("completed", "succeeded"))
 _TERMINAL_FAILURE_EVENTS = frozenset(("failed",))
 _NON_METRIC_FIELDS = frozenset(("event", "trial_id", "phase", "failure", "message"))
+_WARM_CATEGORY_COUNTS = {"direct": 10, "ordinary": 10, "multi_clause": 5, "interrupt": 5}
 
 
 @dataclass(frozen=True)
@@ -154,13 +155,15 @@ def validate_attempt(
     mode: str,
 ) -> list[str]:
     """Return every reason a registered smoke or full attempt cannot be accepted."""
+    errors = _registered_schedule_errors(schedule) if mode == "full" else []
     expected = _expected_trials(schedule, mode)
     if expected is None:
-        return [f"unsupported baseline mode: {mode}"]
+        if mode in {"smoke", "hardware_smoke"}:
+            return [*errors, "registered smoke requires one cold, direct, multi_clause, and interrupt trial"]
+        return [*errors, f"unsupported baseline mode: {mode}"]
 
     expected_phases = {trial_id: phase for trial_id, phase in expected}
     events_by_trial: dict[str, list[dict[str, object]]] = {}
-    errors: list[str] = []
     for event in trial_events:
         trial_id = event.get("trial_id")
         phase = event.get("phase")
@@ -191,14 +194,38 @@ def validate_attempt(
 
 def _expected_trials(schedule: BaselineSchedule, mode: str) -> tuple[tuple[str, str], ...] | None:
     if mode in {"smoke", "hardware_smoke"}:
-        return tuple((trial.trial_id, "cold") for trial in schedule.cold[:1]) + tuple(
-            (trial.trial_id, "warm") for trial in schedule.warm[:3]
+        selected = [*schedule.cold[:1]]
+        for category in ("direct", "multi_clause", "interrupt"):
+            trial = next((item for item in schedule.warm if item.category == category), None)
+            if trial is None:
+                return None
+            selected.append(trial)
+        return tuple(
+            (trial.trial_id, "cold" if index == 0 else "warm")
+            for index, trial in enumerate(selected)
         )
     if mode == "full":
         return tuple((trial.trial_id, "cold") for trial in schedule.cold) + tuple(
             (trial.trial_id, "warm") for trial in schedule.warm
         )
     return None
+
+
+def _registered_schedule_errors(schedule: BaselineSchedule) -> list[str]:
+    errors: list[str] = []
+    if schedule.protocol_version != 1:
+        errors.append("registered schedule requires protocol_version 1")
+    if len(schedule.cold) != 5:
+        errors.append("registered schedule requires exactly 5 cold trials")
+    if len(schedule.warm) != 30:
+        errors.append("registered schedule requires exactly 30 warm trials")
+    counts = {category: sum(trial.category == category for trial in schedule.warm) for category in _WARM_CATEGORY_COUNTS}
+    if counts != _WARM_CATEGORY_COUNTS:
+        errors.append("registered warm category counts are invalid")
+    trial_ids = [trial.trial_id for trial in (*schedule.cold, *schedule.warm)]
+    if len(trial_ids) != len(set(trial_ids)):
+        errors.append("registered schedule has duplicate trial ids")
+    return errors
 
 
 def comparison_compatibility(

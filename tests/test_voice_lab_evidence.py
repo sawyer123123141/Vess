@@ -22,11 +22,26 @@ def _schedule() -> BaselineSchedule:
         BaselineTrial(f"cold-{number:02}", "wake", "ordinary")
         for number in range(1, 6)
     )
-    warm = tuple(
-        BaselineTrial(f"warm-{number:02}", "wake", "ordinary")
-        for number in range(1, 31)
+    warm = (
+        tuple(BaselineTrial(f"direct-{number:02}", "wake", "direct") for number in range(1, 11))
+        + tuple(BaselineTrial(f"ordinary-{number:02}", "wake", "ordinary") for number in range(1, 11))
+        + tuple(BaselineTrial(f"multi-{number:02}", "wake", "multi_clause") for number in range(1, 6))
+        + tuple(BaselineTrial(f"interrupt-{number:02}", "wake", "interrupt") for number in range(1, 6))
     )
     return BaselineSchedule(protocol_version=1, cold=cold, warm=warm)
+
+
+def _completed_events(trials: tuple[tuple[str, str], ...]) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    for trial_id, phase in trials:
+        events.extend(
+            [
+                {"event": "scheduled", "trial_id": trial_id, "phase": phase},
+                {"event": "started", "trial_id": trial_id, "phase": phase},
+                {"event": "completed", "trial_id": trial_id, "phase": phase},
+            ]
+        )
+    return events
 
 
 class EvidenceTests(unittest.TestCase):
@@ -129,22 +144,62 @@ class EvidenceTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertIn("cold-01", " ".join(errors))
 
-    def test_smoke_requires_one_cold_and_three_warm_trials(self) -> None:
-        events = [
-            {"event": "scheduled", "trial_id": "cold-01", "phase": "cold"},
-            {"event": "started", "trial_id": "cold-01", "phase": "cold"},
-            {"event": "completed", "trial_id": "cold-01", "phase": "cold"},
-        ]
-        for number in range(1, 4):
-            events.extend(
-                [
-                    {"event": "scheduled", "trial_id": f"warm-{number:02}", "phase": "warm"},
-                    {"event": "started", "trial_id": f"warm-{number:02}", "phase": "warm"},
-                    {"event": "completed", "trial_id": f"warm-{number:02}", "phase": "warm"},
-                ]
+    def test_smoke_requires_first_direct_multi_clause_and_interrupt_trials(self) -> None:
+        schedule = _schedule()
+        events = _completed_events(
+            (
+                (schedule.cold[0].trial_id, "cold"),
+                ("direct-01", "warm"),
+                ("multi-01", "warm"),
+                ("interrupt-01", "warm"),
             )
-        self.assertEqual(validate_attempt(_schedule(), events, "smoke"), [])
-        self.assertTrue(validate_attempt(_schedule(), events, "full"))
+        )
+        self.assertEqual(validate_attempt(schedule, events, "smoke"), [])
+        wrong_warm_selection = _completed_events(
+            (
+                (schedule.cold[0].trial_id, "cold"),
+                ("direct-01", "warm"),
+                ("direct-02", "warm"),
+                ("direct-03", "warm"),
+            )
+        )
+        self.assertTrue(validate_attempt(schedule, wrong_warm_selection, "smoke"))
+        self.assertTrue(validate_attempt(schedule, events[:-3], "smoke"))
+        self.assertTrue(validate_attempt(schedule, events, "full"))
+
+    def test_full_accepts_every_completed_registered_trial(self) -> None:
+        schedule = _schedule()
+        events = _completed_events(
+            tuple((trial.trial_id, "cold") for trial in schedule.cold)
+            + tuple((trial.trial_id, "warm") for trial in schedule.warm)
+        )
+        self.assertEqual(validate_attempt(schedule, events, "full"), [])
+
+    def test_full_rejects_malformed_registered_schedule_counts_and_categories(self) -> None:
+        valid = _schedule()
+        too_few_cold = BaselineSchedule(
+            protocol_version=1,
+            cold=valid.cold[:-1],
+            warm=valid.warm,
+        )
+        events = _completed_events(
+            tuple((trial.trial_id, "cold") for trial in too_few_cold.cold)
+            + tuple((trial.trial_id, "warm") for trial in too_few_cold.warm)
+        )
+        self.assertTrue(validate_attempt(too_few_cold, events, "full"))
+        wrong_categories = BaselineSchedule(
+            protocol_version=1,
+            cold=valid.cold,
+            warm=tuple(
+                BaselineTrial(f"ordinary-{number:02}", "wake", "ordinary")
+                for number in range(1, 31)
+            ),
+        )
+        category_events = _completed_events(
+            tuple((trial.trial_id, "cold") for trial in wrong_categories.cold)
+            + tuple((trial.trial_id, "warm") for trial in wrong_categories.warm)
+        )
+        self.assertTrue(validate_attempt(wrong_categories, category_events, "full"))
 
     def test_comparison_rejects_registered_mismatches_except_intended_config(self) -> None:
         baseline = {
