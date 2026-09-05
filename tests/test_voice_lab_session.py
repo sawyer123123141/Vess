@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 import io
 import json
 import os
@@ -20,6 +20,7 @@ import numpy as np
 from state import State
 from voice_lab.adapters import TelemetrySink
 from voice_lab.corpus import BaselineTrial, load_corpus_manifest, read_wav
+from voice_lab.metrics import validate_result
 from voice_lab.session import (
     BenchmarkSession,
     SessionDependencies,
@@ -66,6 +67,11 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertEqual(graph.audio.utterance_ids, ["wake"])
         self.assertEqual(result.status, "completed")
         self.assertEqual(result.metrics["response_text"], "Water cycles.")
+        trial = self.schedule.warm[10]
+        self.assertEqual(
+            validate_result(json.loads(json.dumps(asdict(result))), trial.trial_id, trial.category),
+            [],
+        )
         self.assertEqual(result.metrics["playback_boundary"], "silent_player_call")
         self.assertEqual(result.metrics["synthesized_frames"], 2400)
         self.assertEqual(result.metrics["synthesized_sample_rate"], 24_000)
@@ -284,8 +290,8 @@ class VoiceLabSessionTests(unittest.TestCase):
         )
         session.start()
 
-        def slow_decode(item):
-            samples = read_wav(item)
+        def slow_decode(item, **kwargs):
+            samples = read_wav(item, **kwargs)
             clock.advance(0.5)
             return samples
 
@@ -581,6 +587,11 @@ class ProductionSessionDependenciesTests(unittest.TestCase):
 
         self.assertEqual(result.status, "completed", result.error)
         self.assertEqual(result.metrics["response_text"], "Water cycles.")
+        trial = manifest.baseline.warm[10]
+        self.assertEqual(
+            validate_result(json.loads(json.dumps(asdict(result))), trial.trial_id, trial.category),
+            [],
+        )
         self.assertEqual(
             [turn.assistant for turn in session._state.conversation_turns],
             ["Water cycles."],
@@ -629,6 +640,11 @@ class ProductionSessionDependenciesTests(unittest.TestCase):
 
         self.assertEqual(result.status, "completed", result.error)
         self.assertEqual(result.metrics["response_text"], "Okay.")
+        trial = manifest.baseline.warm[25]
+        self.assertEqual(
+            validate_result(json.loads(json.dumps(asdict(result))), trial.trial_id, trial.category),
+            [],
+        )
         self.assertNotEqual(
             result.metrics["primary_generation_id"],
             result.metrics["replacement_generation_id"],

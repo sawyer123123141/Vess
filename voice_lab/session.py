@@ -22,9 +22,11 @@ from voice_lab.corpus import (
     CorpusItem,
     CorpusManifest,
     load_corpus_manifest,
+    input_identity,
     read_wav,
 )
 from voice_lab.runtime import nearest_rank
+from voice_lab.metrics import REQUIRED_METRICS
 from voice_lab.whisper import word_error_rate
 
 
@@ -234,6 +236,7 @@ class BenchmarkSession:
     ) -> None:
         self._config = config
         self._manifest = manifest
+        self.input_identity = input_identity(config, manifest)
         self._dependencies = dependencies or SessionDependencies.production()
         perf_counter_ns = self._dependencies.perf_counter_ns
         if perf_counter_ns is None:
@@ -303,7 +306,7 @@ class BenchmarkSession:
                 category=trial.category,
             )
             primary = self._require_item(trial.audio_id)
-            samples = read_wav(primary)
+            samples = read_wav(primary, expected_sha256=self.input_identity["audio_hashes"][primary.id])
             submission_perf_counter_ns = self._perf_counter_ns()
             started_at = submission_perf_counter_ns / 1_000_000_000.0
             self._call_before_deadline(
@@ -462,7 +465,7 @@ class BenchmarkSession:
                 if callable(queued):
                     queued()
                 interrupted_at = self._dependencies.perf_counter()
-                samples = read_wav(item)
+                samples = read_wav(item, expected_sha256=self.input_identity["audio_hashes"][item.id])
                 runtime.audio.handle_barge_in_utterance(
                     samples,
                     speech_ended_at=interrupted_at,
@@ -836,29 +839,7 @@ class BenchmarkSession:
                 event.get("event") == "render_missed_deadline" for event in events
             )
 
-        required = {
-            "transcript",
-            "word_error_rate",
-            "response_text",
-            "response_characters",
-            "response_words",
-            "synthesized_frames",
-            "synthesized_sample_rate",
-            "synthesized_audio_seconds",
-            "synthesized_rtf",
-            "transcription_ms",
-            "llm_first_clause_ms",
-            "tts_worker_wait_ms",
-            "tts_first_synthesis_ms",
-            "first_silent_player_ms",
-            "submission_perf_counter_ns",
-            "player_perf_counter_ns",
-            "first_silent_player_wall_ns",
-            "total_model_pipeline_ms",
-            "render_p95_ms",
-            "render_missed_deadlines",
-        }
-        return metrics, required.difference(metrics)
+        return metrics, REQUIRED_METRICS.difference(metrics)
 
     def _require_item(self, item_id: str) -> CorpusItem:
         try:
@@ -1006,7 +987,7 @@ def worker_main(
                 dependencies=deps,
             )
             session.start()
-            emit({"event": "ready"})
+            emit({"event": "ready", "input_identity": session.input_identity})
 
             for raw_line in input_stream:
                 try:

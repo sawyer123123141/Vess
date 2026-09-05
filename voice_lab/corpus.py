@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -281,10 +282,35 @@ def _canonical_hash(payload: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def read_wav(item: CorpusItem, sample_rate: int = 16_000) -> np.ndarray:
+def input_identity(config: dict[str, object], manifest: CorpusManifest) -> dict[str, object]:
+    """Bind portable manifest metadata to the actual owner recordings."""
+    audio_hashes = {
+        item.id: hashlib.sha256(item.audio_path.read_bytes()).hexdigest()
+        for item in manifest.items
+    }
+    manifest_hash = canonical_manifest_hash(manifest)
+    return {
+        "identity_version": 1,
+        "config_hash": _canonical_hash(config),
+        "manifest_hash": manifest_hash,
+        "audio_hashes": audio_hashes,
+        "corpus_hash": _canonical_hash({"manifest_hash": manifest_hash, "audio_hashes": audio_hashes}),
+        "schedule_hash": None if manifest.baseline is None else canonical_schedule_hash(manifest.baseline),
+    }
+
+
+def read_wav(
+    item: CorpusItem,
+    sample_rate: int = 16_000,
+    *,
+    expected_sha256: str | None = None,
+) -> np.ndarray:
     """Decode strict mono PCM16 WAV into the float32 format used by Vess."""
     try:
-        with wave.open(str(item.audio_path), "rb") as source:
+        raw = item.audio_path.read_bytes()
+        if expected_sha256 is not None and hashlib.sha256(raw).hexdigest() != expected_sha256:
+            raise ValueError(f"corpus audio identity changed: {item.id}")
+        with wave.open(io.BytesIO(raw), "rb") as source:
             channels = source.getnchannels()
             width = source.getsampwidth()
             rate = source.getframerate()

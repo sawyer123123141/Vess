@@ -13,6 +13,8 @@ from unittest import mock
 import wave
 
 from voice_lab.runtime import ResourceSample
+from voice_lab.corpus import input_identity, load_corpus_manifest
+from tests.voice_lab_fixtures import completed_metrics, completed_events
 from voice_lab.supervisor import (
     SupervisorDependencies,
     _close_child,
@@ -26,12 +28,16 @@ class _Sampler:
         self.contexts: list[tuple[int | None, str]] = []
         self.started = False
         self.stopped = False
+        self.on_sample = None
 
     def start(self) -> None:
         self.started = True
 
     def set_context(self, child_pid: int | None, phase: str) -> None:
         self.contexts.append((child_pid, phase))
+        if self.on_sample is not None:
+            from dataclasses import replace
+            self.on_sample(replace(_sample(), child_pid=child_pid, phase=phase))
 
     def stop(self) -> None:
         self.stopped = True
@@ -49,11 +55,7 @@ class _Input:
     def write(self, raw: str) -> int:
         command = json.loads(raw)
         if command["command"] == "trial":
-            metrics = {
-                "submission_perf_counter_ns": 1_000_000,
-                "player_perf_counter_ns": 2_000_000,
-                "first_silent_player_wall_ns": self.process.launch_wall_ns + 3_000_000,
-            }
+            metrics = completed_metrics(self.process.launch_wall_ns + 3_000_000)
             self.process.responses.append(
                 json.dumps(
                     {
@@ -62,7 +64,7 @@ class _Input:
                             "trial_id": command["trial_id"],
                             "status": "completed",
                             "metrics": metrics,
-                            "events": [],
+                            "events": completed_events(),
                             "error": None,
                         },
                     }
@@ -125,6 +127,11 @@ class _ProcessFactory:
     def __call__(self, command, **kwargs) -> _Process:
         phase = command[command.index("--phase") + 1]
         process = _Process(phase, 100 + len(self.processes), self.wall_clock.last)
+        identity = input_identity(
+            json.loads((Path(kwargs["cwd"]) / "config.json").read_text()),
+            load_corpus_manifest(Path(command[command.index("--manifest") + 1])),
+        )
+        process.responses[0] = json.dumps({"event": "ready", "input_identity": identity}) + "\n"
         self.processes.append(process)
         self.environments.append(kwargs["env"])
         return process
@@ -155,6 +162,9 @@ class SupervisorTests(unittest.TestCase):
         self.sampler = _Sampler()
 
     def dependencies(self, **overrides) -> SupervisorDependencies:
+        def make_sampler(_reader, _interval, on_sample):
+            self.sampler.on_sample = on_sample
+            return self.sampler
         values = {
             "git_snapshot": lambda _root: ("abc123", " M config.json\n"),
             "executable_version": lambda name: f"{name} version",
@@ -167,7 +177,7 @@ class SupervisorTests(unittest.TestCase):
             "ollama_server_running": lambda: True,
             "start_ollama_server": lambda: None,
             "make_resource_reader": lambda: object(),
-            "make_resource_sampler": lambda _reader, _interval, _append: self.sampler,
+            "make_resource_sampler": make_sampler,
             "wait_for_idle": lambda _reader, _thresholds, on_sample: on_sample(_sample()),
             "popen": self.processes,
             "child_import_probe": lambda _root, _config, env: None,
@@ -186,7 +196,73 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([process.phase for process in self.processes.processes], ["cold"] * 5 + ["warm"])
         self.assertTrue((attempt / "summary.json").exists())
-        self.assertEqual(self.stopped_models, ["qwen2.5:7b"] * 5)
+        self.assertEqual(self.stopped_models, ["qwen2.5:7b"] * 6)
+
+    def test_readiness_identity_mismatch_fails_and_reaps_child(self) -> None:
+        def changed_child(command, **kwargs):
+            process = self.processes(command, **kwargs)
+            process.responses[0] = '{"event":"ready","input_identity":{}}\n'
+            return process
+        code, attempt = run_baseline(
+            self.root, self.manifest_path, "hardware_smoke",
+            dependencies=self.dependencies(popen=changed_child),
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("identity", (attempt / "failure.json").read_text())
+        self.assertIsNotNone(self.processes.processes[0].poll())
+
+    def test_missing_child_resource_samples_rejects_otherwise_completed_attempt(self) -> None:
+        code, attempt = run_baseline(
+            self.root, self.manifest_path, "hardware_smoke",
+            dependencies=self.dependencies(make_resource_sampler=lambda *_args: _Sampler()),
+        )
+        self.assertNotEqual(code, 0)
+        self.assertIn("resource coverage", (attempt / "failure.json").read_text())
+
+    def test_trial_id_cannot_redirect_worker_diagnostics_outside_attempt(self) -> None:
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["baseline"]["cold"][0]["trial_id"] = "../escaped"
+        self.manifest_path.write_text(json.dumps(manifest))
+        code, attempt = run_baseline(
+            self.root, self.manifest_path, "hardware_smoke", dependencies=self.dependencies()
+        )
+        self.assertEqual(code, 0)
+        self.assertTrue((attempt / "cold-worker-01.stderr.log").exists())
+        self.assertFalse((attempt.parent / "escaped.stderr.log").exists())
+
+    def test_unreaped_startup_child_is_reported_as_failed_cleanup(self) -> None:
+        def unkillable_child(command, **kwargs):
+            process = self.processes(command, **kwargs)
+            process.responses[0] = '{"event":"ready","input_identity":{}}\n'
+            def denied():
+                raise PermissionError("termination denied")
+            process.terminate = denied
+            return process
+        code, attempt = run_baseline(
+            self.root, self.manifest_path, "hardware_smoke",
+            dependencies=self.dependencies(popen=unkillable_child),
+        )
+        self.assertNotEqual(code, 0)
+        summary = json.loads((attempt / "summary.json").read_text())
+        self.assertEqual(summary["cleanup_status"], "failed")
+        failure = json.loads((attempt / "failure.json").read_text())
+        self.assertIn("termination denied", failure["message"])
+
+    def test_successful_attempt_retains_resource_coverage_by_child(self) -> None:
+        code, attempt = run_baseline(self.root, self.manifest_path, "hardware_smoke", dependencies=self.dependencies())
+        self.assertEqual(code, 0)
+        summary = json.loads((attempt / "summary.json").read_text())
+        self.assertEqual(summary["resource_samples_by_child"], {"100": 1, "101": 1})
+
+    def test_idle_rejection_does_not_unload_a_user_model(self) -> None:
+        def reject(*args):
+            raise TimeoutError("busy")
+        code, _ = run_baseline(
+            self.root, self.manifest_path, "hardware_smoke",
+            dependencies=self.dependencies(wait_for_idle=reject),
+        )
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.stopped_models, [])
 
     def test_dry_run_starts_no_child_or_model(self) -> None:
         code, attempt = run_baseline(
@@ -291,7 +367,8 @@ class SupervisorTests(unittest.TestCase):
                 return len(raw)
 
         process.stdin = HangingInput(process)
-        _close_child(process)
+        with self.assertRaisesRegex(RuntimeError, "cleanup"):
+            _close_child(process)
         self.assertIn('"command":"close"', process.responses[-1])
         self.assertTrue(process.terminated)
         self.assertFalse(process.killed)

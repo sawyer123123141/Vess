@@ -15,6 +15,7 @@ from voice_lab.evidence import (
     validate_attempt,
 )
 from voice_lab.runtime import ResourceSample
+from tests.voice_lab_fixtures import completed_metrics
 
 
 def _schedule() -> BaselineSchedule:
@@ -38,7 +39,7 @@ def _completed_events(trials: tuple[tuple[str, str], ...]) -> list[dict[str, obj
             [
                 {"event": "scheduled", "trial_id": trial_id, "phase": phase},
                 {"event": "started", "trial_id": trial_id, "phase": phase},
-                {"event": "completed", "trial_id": trial_id, "phase": phase},
+                {**completed_metrics(), "event": "completed", "trial_id": trial_id, "phase": phase},
             ]
         )
     return events

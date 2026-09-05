@@ -2,6 +2,51 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-05 — approved benchmark hardening batch
+
+Implemented on `codex/benchmark-hardening`, based on local main at `0cdadef`.
+The owner's `C:\Users\sawye\Vess` main checkout is unchanged; these changes
+are in the separate `benchmark-hardening` worktree and have not been merged
+or pushed.
+
+1. **Input identity:** environment evidence and worker readiness include
+   config, manifest, schedule, and individual WAV SHA-256 hashes. Each WAV
+   decode verifies the same bytes it decodes against the session's pinned
+   identity. Parent/worker mismatches reject the attempt. The new corpus hash
+   includes audio bytes; earlier metadata-only corpus hashes are not directly
+   comparable with new attempts.
+2. **Worker ownership:** readiness failures and interruptions reap owned
+   workers; stderr goes to exclusive attempt-local diagnostic files. Shutdown
+   requires a closed acknowledgement and exit code zero. Forced shutdown and
+   unreaped startup workers cannot produce successful cleanup evidence. Final
+   cleanup unloads the configured model after trial work has begun and leaves
+   a pre-existing Ollama server running.
+3. **Evidence acceptance:** returned worker payloads and lifecycle events are
+   fsynced to `results.jsonl` before validation, including returned failures.
+   Parent checks trial identity, finite required metrics, raw timing pairs,
+   and matching generation lifecycle evidence. Summaries separate phases and
+   categories while retaining the explicitly labeled aggregate. Successful
+   attempts require valid host resource rows for each child PID and phase.
+
+**Verification:** 114 focused hardware-free unittest tests passed on
+2026-09-05. Coverage includes corpus/session identity, real lightweight child
+processes, supervisor, evidence, runtime, adapters, CLI, and ordinary and
+interrupted production voice graphs with fake models. The full test suite was
+not rerun. Local diff review completed; the attempted independent reviewer
+was unavailable because its usage limit was reached.
+
+**Preservation:** SHA-256 hashes of the owner's config, manifest, and both WAVs
+match the pre-change snapshot. Both stash commit IDs and original main HEAD
+are unchanged. No existing attempt artifacts were edited.
+
+**Limits and next checks:** resource coverage is a minimum per-child check,
+not proof of gap-free per-trial sampling or fresh GPU readings. Worker events
+that never reach the parent before a hard kill cannot be recovered from the
+result journal. Hardware smoke, full acceptance, and live microphone/speaker/
+face checks remain pending. This batch does not change visuals, animation,
+voice tone, or inference settings; no visual review is needed for it and no
+latency or reasoning improvement is claimed.
+
 ## Automated Voice Lab baseline — implementation complete, hardware acceptance pending
 
 The repeatable baseline harness is implemented and merged into local `main`.

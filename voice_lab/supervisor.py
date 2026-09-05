@@ -12,11 +12,9 @@ import json
 import os
 from pathlib import Path
 import platform
-import queue
 import shutil
 import subprocess
 import sys
-import threading
 import time
 from typing import Any, Protocol
 from urllib.error import URLError
@@ -27,18 +25,20 @@ from .corpus import (
     BaselineSchedule,
     BaselineTrial,
     CorpusManifest,
-    canonical_manifest_hash,
-    canonical_schedule_hash,
+    input_identity,
     load_corpus_manifest,
     read_wav,
 )
 from .evidence import AttemptStore, summarize_trials, validate_attempt
+from .metrics import validate_result
+from .child import (
+    ChildCleanupError, start_child, close_child as _close_child, read_message as _read_message,
+    send as _send, stop_owned_process as _stop_owned_process,
+)
 from .runtime import IdleThresholds, ResourceSampler, WindowsResourceReader, wait_for_idle
 
 
 _OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
-_PROCESS_TIMEOUT_SECONDS = 5.0
-_CHILD_MESSAGE_TIMEOUT_SECONDS = 300.0
 _OFFLINE_PROBE_TIMEOUT_SECONDS = 120.0
 
 
@@ -151,7 +151,7 @@ def preflight(
     dependencies.child_import_probe(Path(root), config, offline_environment)
 
     thresholds = IdleThresholds()
-    config_hash = _canonical_hash(config)
+    identity = input_identity(config, manifest)
     threshold_payload = asdict(thresholds)
     return {
         "mode": normalized_mode.value,
@@ -162,9 +162,8 @@ def preflight(
         "git_status": git_status,
         "dirty_paths": dirty_paths,
         "config": config,
-        "config_hash": config_hash,
-        "corpus_hash": canonical_manifest_hash(manifest),
-        "schedule_hash": canonical_schedule_hash(manifest.baseline),
+        **identity,
+        "input_identity": identity,
         "thresholds": threshold_payload,
         "thresholds_hash": _canonical_hash(threshold_payload),
         "versions": versions,
@@ -200,6 +199,13 @@ def run_baseline(
     failure: tuple[str, str, str] | None = None
     cleanup_errors: list[str] = []
     summary_payload: dict[str, object] | None = None
+    model_to_release: str | None = None
+    child_phases: dict[int, str] = {}
+    resource_counts: dict[str, int] = {}
+
+    def track_child(child: _Process, phase: str) -> None:
+        child_phases[child.pid] = phase
+        sampler.set_context(child.pid, phase)
 
     try:
         _acquire_lock(lock_path, run_id)
@@ -248,29 +254,32 @@ def run_baseline(
             model = str(_mapping(config, "llm").get("model", ""))
             child_environment = {**os.environ, **_OFFLINE_ENV}
 
-            for trial in cold:
+            for worker_index, trial in enumerate(cold, start=1):
+                model_to_release = model
                 deps.stop_ollama_model(model)
                 _confirm_model_stopped(model, deps)
                 launch_wall_ns = deps.wall_clock_ns()
                 process = _start_child(
-                    root, manifest.path, "cold", child_environment, deps
+                    root, manifest.path, "cold", child_environment, deps,
+                    store.path / f"cold-worker-{worker_index:02d}.stderr.log", environment["input_identity"],
+                    lambda child: track_child(child, "cold"),
                 )
-                sampler.set_context(process.pid, "cold")
                 try:
                     _run_trial(process, trial, "cold", store, trial_events, launch_wall_ns)
                 finally:
-                    _close_child(process)
+                    _finish_child(process, cleanup_errors)
 
             if warm:
                 process = _start_child(
-                    root, manifest.path, "warm", child_environment, deps
+                    root, manifest.path, "warm", child_environment, deps,
+                    store.path / "warm.stderr.log", environment["input_identity"],
+                    lambda child: track_child(child, "warm"),
                 )
-                sampler.set_context(process.pid, "warm")
                 try:
                     for trial in warm:
                         _run_trial(process, trial, "warm", store, trial_events, None)
                 finally:
-                    _close_child(process)
+                    _finish_child(process, cleanup_errors)
 
             validation_mode = (
                 "smoke" if normalized_mode is BaselineMode.HARDWARE_SMOKE else "full"
@@ -289,15 +298,30 @@ def run_baseline(
     except KeyboardInterrupt:
         failure = failure or ("interrupted", "baseline interrupted", "supervisor")
         return_code = 130
+    except ChildCleanupError as error:
+        cleanup_errors.append(str(error))
+        return_code = 1
     except Exception as error:
         failure = failure or (type(error).__name__, str(error), "preflight_or_run")
         return_code = 1
     finally:
+        if model_to_release is not None:
+            try:
+                deps.stop_ollama_model(model_to_release)
+                _confirm_model_stopped(model_to_release, deps)
+            except Exception as error:
+                cleanup_errors.append(f"configured Ollama model: {error}")
         if sampler is not None:
             try:
                 sampler.stop()
             except Exception as error:
                 cleanup_errors.append(f"resource sampler: {error}")
+        if child_phases and failure is None and not cleanup_errors:
+            try:
+                resource_counts = store.resource_coverage(child_phases)
+            except ValueError as error:
+                failure = ("invalid_resource_evidence", str(error), "validation")
+                return_code = 1
         if reader is not None and hasattr(reader, "close"):
             try:
                 reader.close()
@@ -328,11 +352,12 @@ def run_baseline(
                     "mode": mode,
                     "valid": False,
                     "cleanup_status": "failed" if cleanup_errors else "complete",
+                    "resource_samples_by_child": resource_counts,
                     **summarize_trials(trial_events),
                 }
             )
         elif summary_payload is not None:
-            store.write_summary({**summary_payload, "cleanup_status": "complete"})
+            store.write_summary({**summary_payload, "cleanup_status": "complete", "resource_samples_by_child": resource_counts})
     return return_code, store.path
 
 
@@ -363,6 +388,9 @@ def _start_child(
     phase: str,
     environment: dict[str, str],
     dependencies: SupervisorDependencies,
+    diagnostic_path: Path,
+    expected_identity: dict[str, object],
+    on_started: Callable[[_Process], None],
 ) -> _Process:
     command = (
         sys.executable,
@@ -374,21 +402,19 @@ def _start_child(
         "--phase",
         phase,
     )
-    process = dependencies.popen(
-        command,
-        cwd=root,
-        env=environment,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        bufsize=1,
+    return start_child(
+        command, cwd=root, environment=environment, popen=dependencies.popen,
+        diagnostic_path=diagnostic_path, expected_identity=expected_identity,
+        on_started=on_started,
     )
-    message = _read_message(process)
-    if message.get("event") != "ready":
-        raise RuntimeError(f"voice-lab child failed to become ready: {message}")
-    return process
+
+
+def _finish_child(process: _Process, cleanup_errors: list[str]) -> None:
+    try:
+        _close_child(process)
+    except Exception as error:
+        cleanup_errors.append(f"child {process.pid}: {error}")
+        raise
 
 
 def _run_trial(
@@ -399,8 +425,9 @@ def _run_trial(
     events: list[dict[str, object]],
     launch_wall_ns: int | None,
 ) -> None:
-    scheduled = {"event": "scheduled", "trial_id": trial.trial_id, "phase": phase}
-    started = {"event": "started", "trial_id": trial.trial_id, "phase": phase}
+    identity = {"trial_id": trial.trial_id, "phase": phase, "category": trial.category}
+    scheduled = {"event": "scheduled", **identity}
+    started = {"event": "started", **identity}
     for row in (scheduled, started):
         store.append_trial(row)
         events.append(row)
@@ -410,12 +437,12 @@ def _run_trial(
         if message.get("event") != "trial_result":
             raise RuntimeError(f"unexpected child response: {message}")
         result = message.get("result")
-        if not isinstance(result, dict) or result.get("status") != "completed":
-            raise RuntimeError(str(result.get("error", "trial failed")) if isinstance(result, dict) else "trial failed")
-        metrics = result.get("metrics")
-        if not isinstance(metrics, dict):
-            raise RuntimeError("child result is missing metrics")
-        completed = {"event": "completed", "trial_id": trial.trial_id, "phase": phase, **metrics}
+        store.append_result({**identity, "result": result})
+        errors = validate_result(result, trial.trial_id, trial.category)
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        metrics = result["metrics"]
+        completed = {**metrics, "event": "completed", **identity}
         if phase == "cold":
             wall_ns = metrics.get("first_silent_player_wall_ns")
             if not isinstance(wall_ns, int) or launch_wall_ns is None or wall_ns < launch_wall_ns:
@@ -430,79 +457,16 @@ def _run_trial(
                 raise RuntimeError("warm trial has a missing or negative performance-clock pair")
         store.append_trial(completed)
         events.append(completed)
-    except Exception as error:
+    except BaseException as error:
         failed = {
             "event": "failed",
-            "trial_id": trial.trial_id,
-            "phase": phase,
+            **identity,
             "failure": type(error).__name__,
             "message": str(error),
         }
         store.append_trial(failed)
         events.append(failed)
         raise
-
-
-def _send(process: _Process, payload: dict[str, object]) -> None:
-    if process.stdin is None:
-        raise RuntimeError("voice-lab child stdin is unavailable")
-    process.stdin.write(json.dumps(payload, separators=(",", ":")) + "\n")
-    process.stdin.flush()
-
-
-def _read_message(process: _Process) -> dict[str, object]:
-    if process.stdout is None:
-        raise RuntimeError("voice-lab child stdout is unavailable")
-    messages: queue.Queue[object] = queue.Queue(maxsize=1)
-
-    def read() -> None:
-        try:
-            messages.put(process.stdout.readline())
-        except Exception as error:
-            messages.put(error)
-
-    threading.Thread(target=read, daemon=True).start()
-    try:
-        value = messages.get(timeout=_CHILD_MESSAGE_TIMEOUT_SECONDS)
-    except queue.Empty as error:
-        raise TimeoutError("timed out waiting for voice-lab child response") from error
-    if isinstance(value, Exception):
-        raise value
-    if not isinstance(value, str) or not value:
-        detail = ""
-        if process.stderr is not None and process.poll() is not None:
-            detail = process.stderr.read().strip()
-        raise RuntimeError(f"voice-lab child exited without a response: {detail}")
-    payload = json.loads(value)
-    if not isinstance(payload, dict):
-        raise RuntimeError("voice-lab child response must be an object")
-    return payload
-
-
-def _close_child(process: _Process) -> None:
-    if process.poll() is not None:
-        return
-    try:
-        _send(process, {"command": "close"})
-    except Exception:
-        pass
-    _stop_owned_process(process)
-
-
-def _stop_owned_process(process: _Process) -> None:
-    if process.poll() is not None:
-        return
-    try:
-        process.wait(timeout=_PROCESS_TIMEOUT_SECONDS)
-        return
-    except (subprocess.TimeoutExpired, TimeoutError):
-        process.terminate()
-    try:
-        process.wait(timeout=_PROCESS_TIMEOUT_SECONDS)
-        return
-    except (subprocess.TimeoutExpired, TimeoutError):
-        process.kill()
-        process.wait(timeout=_PROCESS_TIMEOUT_SECONDS)
 
 
 def _confirm_model_stopped(model: str, dependencies: SupervisorDependencies) -> None:

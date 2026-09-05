@@ -14,6 +14,7 @@ import tempfile
 
 from .corpus import BaselineSchedule
 from .runtime import ResourceSample, nearest_rank
+from .metrics import validate_metrics
 
 
 _RESOURCE_COLUMNS = tuple(ResourceSample.__dataclass_fields__)
@@ -70,8 +71,38 @@ class AttemptStore:
             output.flush()
             os.fsync(output.fileno())
 
+    def append_result(self, payload: dict[str, object]) -> None:
+        """Keep the worker payload even when validation rejects it."""
+        with (self.path / "results.jsonl").open("a", encoding="utf-8", newline="\n") as output:
+            output.write(json.dumps(_journal_value(payload), sort_keys=True, allow_nan=False) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+
     def write_summary(self, payload: dict[str, object]) -> None:
         self._write_json("summary.json", payload)
+
+    def resource_coverage(self, child_phases: dict[int, str]) -> dict[str, int]:
+        """Require valid host telemetry for each owned worker PID and phase."""
+        counts = {str(pid): 0 for pid in child_phases}
+        required = ("cpu_percent", "gpu_percent", "ram_total_mib",
+                    "ram_available_mib", "dedicated_vram_mib", "monotonic_ns")
+        with self._resources_path.open(encoding="utf-8", newline="") as source:
+            for row in csv.DictReader(source):
+                pid = row.get("child_pid")
+                if pid not in counts:
+                    continue
+                try:
+                    valid = all(math.isfinite(float(row[name])) and float(row[name]) >= 0 for name in required)
+                    valid = valid and row["phase"] == child_phases[int(pid)]
+                except (ValueError, TypeError, KeyError):
+                    valid = False
+                if not valid:
+                    raise ValueError(f"invalid resource coverage for child {pid}")
+                counts[pid] += 1
+        missing = [pid for pid, count in counts.items() if count == 0]
+        if missing:
+            raise ValueError("missing resource coverage for children: " + ", ".join(missing))
+        return counts
 
     def write_failure(self, kind: str, message: str, phase: str) -> None:
         self._write_json("failure.json", {"kind": kind, "message": message, "phase": phase})
@@ -94,7 +125,7 @@ class AttemptStore:
             raise
 
 
-def summarize_trials(rows: Sequence[dict[str, object]]) -> dict[str, object]:
+def summarize_trials(rows: Sequence[dict[str, object]], *, grouped: bool = True) -> dict[str, object]:
     """Summarize completed metrics without erasing scheduled or failed trials."""
     scheduled: set[str] = set()
     completed: set[str] = set()
@@ -128,7 +159,25 @@ def summarize_trials(rows: Sequence[dict[str, object]]) -> dict[str, object]:
     }
     summary["metrics"] = metric_summaries
     summary.update(metric_summaries)
+    if grouped:
+        summary["aggregate_scope"] = "all_selected_trials"
+        for field in ("phase", "category"):
+            names = sorted({str(row[field]) for row in rows if field in row})
+            summary[f"by_{field}"] = {
+                name: summarize_trials([row for row in rows if row.get(field) == name], grouped=False)
+                for name in names
+            }
     return summary
+
+
+def _journal_value(value: object) -> object:
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"invalid_number": str(value)}
+    if isinstance(value, dict):
+        return {key: _journal_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_journal_value(item) for item in value]
+    return value
 
 
 def _trial_key(row: dict[str, object], index: int) -> str:
@@ -189,6 +238,8 @@ def validate_attempt(
             continue
         if names != ["scheduled", "started", "completed"]:
             errors.append(f"trial {trial_id} has incomplete or invalid transition {names!r}")
+        else:
+            errors.extend(f"trial {trial_id}: {error}" for error in validate_metrics(events[-1]))
     return errors
 
 
