@@ -4,8 +4,8 @@ Update this at the end of every session. Newest at the top.
 
 ## Automated Voice Lab baseline — implementation complete, hardware acceptance pending
 
-The repeatable baseline harness is implemented on
-`codex/automated-voice-lab-implementation`. It validates and hashes a fixed
+The repeatable baseline harness is implemented and merged into local `main`.
+It validates and hashes a fixed
 owner corpus, captures immutable environment/resource evidence, runs the real
 production voice graph through a silent player, supervises cold and warm child
 processes, and exposes `record`, `baseline --dry-run`, `baseline --smoke`, and
@@ -14,19 +14,19 @@ applications, or treats silent-player publication as physical DAC onset.
 
 ### Acceptance ledger
 
-- [x] Automated unit verification: **387/387 passed** on 2026-09-03.
+- [x] Automated unit verification: **389/389 passed** against the repository
+  default config on 2026-09-05.
 - [x] Compile verification: `python -m compileall -q brain voice_lab tools
-  perception output` exited 0 on 2026-09-03; `git diff --check` was also clean.
-- [x] Safe target-machine dry-run path exercised without model/audio startup.
-  Expected failure because the example owner WAV has not been recorded:
-  `artifacts/voice-lab/baseline/20260903T230359Z-00e89a898e2440038873bc58f170cb35/`.
-- [ ] Copy `manifest.example.json` to the untracked `manifest.json` and record
-  the owner WAVs. Artifact path: not created yet.
-- [ ] Pass target-machine dry-run with `summary.json` `valid=true` and no
-  `failure.json`. Artifact path: not created yet.
+  perception output` exited 0 on 2026-09-05; `git diff --check` was also clean.
+- [x] The untracked local `manifest.json` and both owner WAVs were recorded and
+  preserved outside Git.
+- [x] Target-machine dry-run passed with `summary.json` `valid=true`, cleanup
+  complete, and no `failure.json`:
+  `artifacts/voice-lab/baseline/20260903T232855Z-030fac5d21664bae818f1c025ca284ec/`.
 - [ ] Pass hardware smoke with exactly 1 completed cold and 3 completed warm
   trials, no missing metrics, and complete cleanup. Artifact path: not created
-  yet.
+  yet. Two attempted runs were rejected by the idle gate and are not accepted
+  evidence.
 - [ ] Pass the full baseline with exactly 5 completed cold and 30 completed
   warm trials, `summary.json` `valid=true`, no `failure.json`, and complete
   cleanup. Artifact path: not created yet.
@@ -36,7 +36,10 @@ applications, or treats silent-player publication as physical DAC onset.
 
 No latency winner or optimized setting is claimed. Hardware work remains
 unchecked until those exact attempts are run in order and their artifact paths
-are recorded here.
+are recorded here. Run the hardware smoke and full baseline standalone with
+Codex and other GPU-active desktop applications closed. Resource sampling now
+polls `nvidia-smi` at most once per second so the harness does not create
+artificial CPU load during the idle gate.
 
 ## Step 7 done — conservative unprompted triggers, live-camera gated
 
