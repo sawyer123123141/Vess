@@ -18,6 +18,9 @@ from state import State
 
 _MOOD_TAU = 0.133
 _PERFORMANCE_TAU = 0.08
+_THINK_PULSE_PERIOD = 2.4
+_THINK_PULSE_DEPTH = 0.08
+_THINK_PULSE_TAU = 0.15
 
 _BLINK_DURATION = 0.17
 _BLINK_CLOSE_FRAC = 0.4
@@ -191,6 +194,8 @@ class FaceAnimator:
         self.performance_current = _neutral_performance_values()
         self._performance_target = _neutral_performance_values()
         self._interaction_mode = "idle"
+        self._think_pulse_phase = 0.0
+        self._think_dim = 0.0
         self._last_shape: dict[str, float] = {
             key: value
             for key, value in self.current.items()
@@ -277,6 +282,17 @@ class FaceAnimator:
             person_pos,
         )
 
+        # Fade a small luminance cue without changing the owner's brightness.
+        if self._interaction_mode == "thinking":
+            self._think_pulse_phase = (
+                self._think_pulse_phase + dt * 2.0 * math.pi / _THINK_PULSE_PERIOD
+            ) % (2.0 * math.pi)
+            dim_target = _THINK_PULSE_DEPTH * (1.0 - math.cos(self._think_pulse_phase)) / 2.0
+        else:
+            self._think_pulse_phase = 0.0
+            dim_target = 0.0
+        self._think_dim += (dim_target - self._think_dim) * (1.0 - math.exp(-dt / _THINK_PULSE_TAU))
+
         left_eye_offset, right_eye_offset = self._advance_eye_motion(
             self._interaction_mode,
             performance,
@@ -319,7 +335,7 @@ class FaceAnimator:
         return face.render(
             shape,
             color,
-            brightness,
+            brightness * (1.0 - self._think_dim),
             self._openness(),
             gaze,
             offset,

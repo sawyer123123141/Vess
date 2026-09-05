@@ -2,12 +2,43 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-05 — integration and visual feedback
+
+The benchmark hardening commit `435565e` was fast-forwarded into local `main`.
+Updated target-machine dry-run passed with valid evidence and complete cleanup:
+`artifacts/voice-lab/baseline/20260905T233505Z-97f448b7cccc4733874be97c4792e9dd/`.
+This attempt predates the visual changes below; it contains no inference trials.
+
+The visual update adds a subtle thinking pulse (at most 8% dimming, 2.4-second
+cycle, eased entry/release) in the existing animator. Listening retains priority,
+and state brightness, mood colours, eye geometry, and voice settings are preserved.
+The web preview has a responsive layout, activity labels derived from the existing
+runtime flags, collapsed diagnostics, bounded network requests, failed-control
+feedback, and visible disconnect/recovery states. Hidden tabs skip new polling.
+The browser's labels are status feedback, not measurements of audio onset.
+
+Verification: 51 focused animator/face/web/behavior tests passed. Browser checks
+covered thinking/listening labels, successful and failed colour reset, preview
+disconnect/recovery, unavailable status, and a 375px viewport without horizontal
+overflow. The production renderer's conversational-cycle simulation passed
+geometry and determinism checks with zero invalid frames. An animated review is
+saved outside this repository at
+`C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\visual-review-20260905\preview.gif`.
+Subjective visual acceptance remains with the owner; no speedup is claimed.
+
+A standalone owner launcher is available at
+`C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\Run Vess acceptance.cmd`.
+It refuses to start while Codex is running, then runs one smoke and proceeds to
+full only after successful evidence validation. Its Codex guard was checked.
+Close Codex, Vess, and other GPU-active applications before running it. It does
+not close other applications or retry rejected attempts. Hardware smoke/full
+and the live microphone/speaker/face check remain pending.
+
 ## 2026-09-05 — approved benchmark hardening batch
 
 Implemented on `codex/benchmark-hardening`, based on local main at `0cdadef`.
-The owner's `C:\Users\sawye\Vess` main checkout is unchanged; these changes
-are in the separate `benchmark-hardening` worktree and have not been merged
-or pushed.
+Originally verified in the separate `benchmark-hardening` worktree, then
+merged into local main in the integration session above. Nothing was pushed.
 
 1. **Input identity:** environment evidence and worker readiness include
    config, manifest, schedule, and individual WAV SHA-256 hashes. Each WAV

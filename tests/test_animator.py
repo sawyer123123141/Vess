@@ -1,6 +1,7 @@
 """Deterministic conversational eye behavior and transient performance overlays."""
 
 import unittest
+from unittest import mock
 
 from output.animator import FaceAnimator
 from performance import PerformanceCue, load_performance_definitions
@@ -41,6 +42,32 @@ PERFORMANCES = load_performance_definitions({
 
 
 class AnimatorTests(unittest.TestCase):
+    def test_thinking_pulse_is_subtle_and_releases_without_a_brightness_jump(self) -> None:
+        state = State(thinking=True, brightness=0.7)
+        animator = FaceAnimator(MOODS, PERFORMANCES, seed=1)
+        with mock.patch("output.animator.face.render") as render:
+            levels = []
+            for _ in range(90):
+                animator.tick(state, 1 / 30)
+                levels.append(render.call_args.args[2])
+            self.assertGreater(max(levels) - min(levels), 0.035)
+            self.assertGreaterEqual(min(levels), 0.7 * 0.92)
+            self.assertLessEqual(max(levels), 0.7)
+            state.thinking = False
+            animator.tick(state, 1 / 30)
+            self.assertLess(abs(render.call_args.args[2] - levels[-1]), 0.015)
+            for _ in range(60):
+                animator.tick(state, 1 / 30)
+            self.assertAlmostEqual(render.call_args.args[2], 0.7, places=5)
+        self.assertEqual(state.brightness, 0.7)
+
+    def test_listening_priority_does_not_start_thinking_pulse(self) -> None:
+        animator = FaceAnimator(MOODS, PERFORMANCES, seed=1)
+        with mock.patch("output.animator.face.render") as render:
+            for _ in range(60):
+                animator.tick(State(listening=True, thinking=True, brightness=0.5), 1 / 30)
+                self.assertEqual(render.call_args.args[2], 0.5)
+
     def test_listening_prioritizes_person_and_suppresses_idle_fixation(self) -> None:
         state = State(listening=True, person_pos=(0.9, 0.5), person_present=True)
         animator = FaceAnimator(MOODS, PERFORMANCES, seed=1)

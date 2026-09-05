@@ -21,51 +21,146 @@ _INDEX = """<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Vess</title>
   <style>
-    body { background: #101114; color: #e7e7e7; font: 16px system-ui, sans-serif;
-           margin: 2rem; text-align: center; }
-    img { background: #000; image-rendering: pixelated; width: 512px; height: 512px; }
-    section { margin-top: 1.5rem; }
-    button, input { font: inherit; margin: 0 .3rem; }
-    #debug { background: #181a1f; border: 1px solid #343842; margin: 0.6rem auto;
-             max-width: 512px; padding: 0.8rem; text-align: left; white-space: pre-wrap; }
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { background: #0d1118; color: #e5edf7; font: 16px system-ui, sans-serif;
+           margin: 0; padding: 32px 16px; }
+    main { max-width: 576px; margin: auto; }
+    header { display: flex; align-items: baseline; justify-content: space-between; }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -.04em; font-weight: 600; }
+    #connection { color: #aebed0; font-size: 13px; }
+    .stage { margin-top: 24px; padding: 16px; background: #000; border: 1px solid #263344;
+             border-radius: 24px; overflow: hidden; }
+    img { display: block; background: #000; image-rendering: pixelated;
+          width: 100%; aspect-ratio: 1; transition: opacity .2s; }
+    img.stale { opacity: .35; }
+    .activity { min-height: 90px; padding: 20px 4px; }
+    #activity { margin: 0; font-size: 19px; font-weight: 500; }
+    #hint { margin: 6px 0 0; color: #aebed0; font-size: 14px; }
+    .controls { display: flex; align-items: center; justify-content: space-between;
+                gap: 12px; flex-wrap: wrap; border-top: 1px solid #263344; padding-top: 20px; }
+    label { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+    button, input { font: inherit; min-height: 44px; }
+    input[type=color] { width: 48px; background: #17202d; border: 1px solid #3b4e66;
+                        border-radius: 8px; cursor: pointer; padding: 4px; }
+    button { border: 1px solid #3b4e66; background: #17202d; color: #e5edf7;
+             border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+    button:hover { background: #233249; }
+    :focus-visible { outline: 2px solid #8dcaff; outline-offset: 4px; }
+    button:disabled, input:disabled { opacity: .5; cursor: wait; }
+    #control-feedback { min-height: 20px; color: #aebed0; font-size: 13px; }
+    details { margin-top: 24px; border-top: 1px solid #263344; padding-top: 16px; }
+    summary { color: #aebed0; cursor: pointer; font-size: 13px; }
+    #debug { font: 12px/1.6 ui-monospace, monospace; color: #aebed0;
+             padding: 12px; background: #121a25; border-radius: 10px;
+             white-space: pre-wrap; overflow-wrap: anywhere; }
+    @media (prefers-reduced-motion: reduce) { img { transition: none; } }
   </style>
 </head>
 <body>
-  <img id="preview" alt="Live Vess face preview">
-  <section>
-    <label>Colour <input id="color" type="color" value="#64b4ff"></label>
+  <main>
+  <header><h1>Vess</h1><span id="connection" role="status">Connecting…</span></header>
+  <div class="stage"><img id="preview" class="stale" alt="Live Vess face preview"></div>
+  <section class="activity" aria-live="polite" aria-atomic="true">
+    <h2 id="activity">Connecting</h2><p id="hint">Waiting for Vess.</p>
+  </section>
+  <section class="controls" aria-label="Appearance">
+    <label>Eye colour <input id="color" type="color" value="#64b4ff"></label>
     <button id="reset" type="button">Use mood colour</button>
   </section>
-  <section>
-    <h2>Diagnostics</h2>
+  <p id="control-feedback" role="status"></p>
+  <details>
+    <summary>Diagnostics</summary>
     <pre id="debug">Connecting…</pre>
-  </section>
+  </details>
+  </main>
   <script>
     const preview = document.querySelector('#preview');
     const color = document.querySelector('#color');
     const debug = document.querySelector('#debug');
+    const connection = document.querySelector('#connection');
+    const activity = document.querySelector('#activity');
+    const hint = document.querySelector('#hint');
+    const reset = document.querySelector('#reset');
+    const feedback = document.querySelector('#control-feedback');
     let previewUrl = '';
+    let frameReady = false;
+    let runtime = null;
+
+    function updateActivity() {
+      preview.classList.toggle('stale', !frameReady);
+      const connectionLabel = frameReady && runtime ? 'Connected locally' : 'Reconnecting…';
+      if (connection.textContent !== connectionLabel) connection.textContent = connectionLabel;
+      const mode = !frameReady ? 'offline' : !runtime ? 'unknown'
+          : runtime.listening ? 'listening' : runtime.thinking ? 'thinking'
+          : runtime.speaking ? 'speaking' : 'idle';
+      const labels = {
+        offline: ['Preview unavailable', 'Trying to reconnect to Vess.'],
+        unknown: ['Status unavailable', 'The face is connected. Retrying voice status.'],
+        listening: ['Listening', 'Go ahead.'],
+        thinking: ['Thinking', 'Putting a response together.'],
+        speaking: ['Speaking', 'You can interrupt me.'],
+        idle: ['Idle', 'No conversation in progress.'],
+      };
+      const [title, detail] = labels[mode];
+      // Avoid repeatedly announcing unchanged labels to screen readers.
+      if (activity.textContent !== title) activity.textContent = title;
+      if (hint.textContent !== detail) hint.textContent = detail;
+    }
+
+    async function request(path, options = {}) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 4000);
+      try {
+        const response = await fetch(path, { ...options, cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error(`Request failed: ${response.status}`);
+        // Consume the body inside the deadline, including stalled transfers.
+        return await response.blob();
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
 
     async function poll() {
+      let delay = 1000 / 30;
       try {
-        const response = await fetch(`/frame.png?${Date.now()}`, { cache: 'no-store' });
-        if (response.ok) {
-          const nextUrl = URL.createObjectURL(await response.blob());
+        if (document.hidden) { delay = 1000; return; }
+        const nextUrl = URL.createObjectURL(await request(`/frame.png?${Date.now()}`));
+        try {
+          const decoded = new Image();
+          decoded.src = nextUrl;
+          await decoded.decode();
           const oldUrl = previewUrl;
           previewUrl = nextUrl;
           preview.src = nextUrl;
           if (oldUrl) URL.revokeObjectURL(oldUrl);
+          frameReady = true;
+        } catch (error) {
+          URL.revokeObjectURL(nextUrl);
+          throw error;
         }
+      } catch {
+        frameReady = false;
+        delay = 1000;
       } finally {
-        setTimeout(poll, 1000 / 30);
+        updateActivity();
+        setTimeout(poll, delay);
       }
     }
 
     async function pollDebug() {
       try {
-        const response = await fetch('/debug', { cache: 'no-store' });
-        if (response.ok) debug.textContent = formatDebug(await response.json());
+        if (document.hidden) return;
+        const snapshot = JSON.parse(await (await request('/debug')).text());
+        if (!snapshot.runtime || ['listening', 'thinking', 'speaking'].some(
+            name => typeof snapshot.runtime[name] !== 'boolean')) throw new Error('Invalid status');
+        debug.textContent = formatDebug(snapshot);
+        runtime = snapshot.runtime;
+      } catch {
+        runtime = null;
+        debug.textContent = 'Status unavailable. Retrying…';
       } finally {
+        updateActivity();
         setTimeout(pollDebug, 500);
       }
     }
@@ -82,14 +177,26 @@ _INDEX = """<!doctype html>
       return [runtime, values, events].filter(Boolean).join('\\n\\n');
     }
 
-    color.addEventListener('change', async () => {
+    async function saveColor(options, message) {
+      color.disabled = reset.disabled = true;
+      feedback.textContent = 'Applying…';
+      try {
+        await request('/color', options);
+        feedback.textContent = message;
+      } catch {
+        feedback.textContent = 'Could not apply colour. Please try again.';
+      } finally {
+        color.disabled = reset.disabled = false;
+      }
+    }
+    color.addEventListener('change', () => {
       const hex = color.value.slice(1);
       const channels = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
-      await fetch('/color', { method: 'PUT', headers: { 'content-type': 'application/json' },
-                               body: JSON.stringify({ color: channels }) });
+      saveColor({ method: 'PUT', headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ color: channels }) }, 'Eye colour applied.');
     });
-    document.querySelector('#reset').addEventListener('click', async () => {
-      await fetch('/color', { method: 'DELETE' });
+    reset.addEventListener('click', () => {
+      saveColor({ method: 'DELETE' }, 'Following mood colour.');
     });
     poll();
     pollDebug();
