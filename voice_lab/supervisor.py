@@ -264,10 +264,12 @@ def run_baseline(
                     store.path / f"cold-worker-{worker_index:02d}.stderr.log", environment["input_identity"],
                     lambda child: track_child(child, "cold"),
                 )
+                trial_failed = True
                 try:
                     _run_trial(process, trial, "cold", store, trial_events, launch_wall_ns)
+                    trial_failed = False
                 finally:
-                    _finish_child(process, cleanup_errors)
+                    _finish_child(process, cleanup_errors, raise_on_error=not trial_failed)
 
             if warm:
                 process = _start_child(
@@ -275,11 +277,13 @@ def run_baseline(
                     store.path / "warm.stderr.log", environment["input_identity"],
                     lambda child: track_child(child, "warm"),
                 )
+                trial_failed = True
                 try:
                     for trial in warm:
                         _run_trial(process, trial, "warm", store, trial_events, None)
+                    trial_failed = False
                 finally:
-                    _finish_child(process, cleanup_errors)
+                    _finish_child(process, cleanup_errors, raise_on_error=not trial_failed)
 
             validation_mode = (
                 "smoke" if normalized_mode is BaselineMode.HARDWARE_SMOKE else "full"
@@ -339,11 +343,12 @@ def run_baseline(
                 cleanup_errors.append(f"lock: {error}")
 
         if cleanup_errors:
-            failure = (
-                "cleanup_failure",
-                "; ".join(cleanup_errors),
-                "cleanup",
-            )
+            cleanup_message = "; ".join(cleanup_errors)
+            if failure is None:
+                failure = ("cleanup_failure", cleanup_message, "cleanup")
+            else:
+                kind, message, phase = failure
+                failure = (kind, f"{message}; cleanup failed: {cleanup_message}", phase)
             return_code = 1
         if failure is not None:
             store.write_failure(*failure)
@@ -409,12 +414,18 @@ def _start_child(
     )
 
 
-def _finish_child(process: _Process, cleanup_errors: list[str]) -> None:
+def _finish_child(
+    process: _Process,
+    cleanup_errors: list[str],
+    *,
+    raise_on_error: bool = True,
+) -> None:
     try:
         _close_child(process)
     except Exception as error:
         cleanup_errors.append(f"child {process.pid}: {error}")
-        raise
+        if raise_on_error:
+            raise
 
 
 def _run_trial(

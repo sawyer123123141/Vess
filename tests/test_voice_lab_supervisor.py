@@ -358,6 +358,38 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(json.loads((attempt / "failure.json").read_text())["kind"], "cleanup_failure")
         self.assertFalse(json.loads((attempt / "summary.json").read_text())["valid"])
 
+    def test_cleanup_failure_does_not_hide_the_primary_worker_failure(self) -> None:
+        class CrashingInput(_Input):
+            def write(self, raw: str) -> int:
+                command = json.loads(raw)
+                if command["command"] == "trial":
+                    self.process.returncode = -1073741511
+                    return len(raw)
+                raise OSError("pipe closed after worker crash")
+
+        def crashing_child(command, **kwargs):
+            process = self.processes(command, **kwargs)
+            process.stdin = CrashingInput(process)
+            return process
+
+        code, attempt = run_baseline(
+            self.root,
+            self.manifest_path,
+            "hardware_smoke",
+            dependencies=self.dependencies(popen=crashing_child),
+        )
+
+        self.assertNotEqual(code, 0)
+        failure = json.loads((attempt / "failure.json").read_text())
+        self.assertEqual(failure["kind"], "RuntimeError")
+        self.assertEqual(failure["phase"], "preflight_or_run")
+        self.assertIn("child exited without a response", failure["message"])
+        self.assertIn("pipe closed after worker crash", failure["message"])
+        self.assertEqual(
+            json.loads((attempt / "summary.json").read_text())["cleanup_status"],
+            "failed",
+        )
+
     def test_hung_child_gets_close_then_targeted_terminate(self) -> None:
         process = _Process("warm", 88, 0)
 

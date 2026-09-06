@@ -2,6 +2,49 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — Windows CUDA worker crash fixed; acceptance still pending
+
+The integrated worker diagnostic exposed a separate native-library failure from
+the earlier Ollama response-header timeout. With the ordinary production import
+order, the worker exited while Chatterbox initialized and its stderr contained
+`Could not load symbol cudnnGetLibConfig. Error code 127`. The installed
+CTranslate2 4.8.1 package bundles a single cuDNN 9.10.2.21 core DLL, while
+PyTorch 2.6.0+cu124 supplies the complete cuDNN 9.1.0.70 library set. A controlled
+comparison completed when PyTorch initialized its libraries before
+faster-whisper/CTranslate2.
+
+`perception/audio.py` now performs that initialization on Windows only when the
+configured Whisper device is CUDA and the configured voice engine uses PyTorch
+(`kokoro` or `chatterbox_turbo`). CPU Whisper and non-Windows paths keep their
+previous import behavior. After the change, the normal Voice Lab worker—not a
+special wrapper—completed transcription, Ollama generation, Chatterbox synthesis,
+and silent playback, then unloaded the configured Ollama model with complete
+cleanup. Diagnostic evidence is outside acceptance artifacts at
+`C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\cold-load-diagnostics\20260906T141221Z-graph-461a924f\`.
+
+That diagnostic ran with Codex open and without the idle gate, so its timings are
+observations rather than acceptance measurements: 364.6ms transcription,
+15.213s to the first LLM clause, 39.297s first TTS synthesis, 54.879s to the first
+silent-player call, and 66.945s total model pipeline. They do not establish a
+performance improvement. In particular, this proves the native worker crash is
+fixed but does not prove the earlier 60-second Ollama response-header timeout is
+fixed.
+
+The diagnostic also showed that a worker crash could be obscured by a secondary
+close-pipe error. The supervisor now keeps the primary worker failure kind, phase,
+and message, appends any cleanup error, and still marks cleanup failed. A cleanup
+failure after otherwise successful work remains a `cleanup_failure`, preserving
+the strict close-acknowledgement contract.
+
+Verification: 70 focused audio, worker-session, supervisor, and child-lifecycle
+tests passed; the new evidence-preservation regression was observed failing before
+the supervisor fix. No full test suite or hardware acceptance was run. The owner
+config, corpus manifest, WAVs, and both Git stashes were not modified. The CUDA
+initialization fix begins at `1ee2a2e`; this session also adds the supervisor
+evidence fix. Hardware smoke/full acceptance
+and the ordinary live microphone, speaker, interruption, and face checks remain
+pending.
+
 ## 2026-09-06 — isolated Qwen cold-load diagnostic completed
 
 Diagnostic evidence (outside acceptance artifacts):
