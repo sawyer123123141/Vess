@@ -231,7 +231,10 @@ class OllamaClient:
     def stream(self, prompt: str, config: dict[str, Any]) -> Iterator[str]:
         """Yield response fragments from Ollama's JSON-lines generation API."""
         payload = self._payload(prompt, config, stream=True)
-        response = self._open(payload)
+        try:
+            response = self._open(payload)
+        except Exception as error:
+            raise RuntimeError(f"Ollama response headers: {type(error).__name__}: {error}") from error
         try:
             for line in response:
                 if not line.strip():
@@ -242,6 +245,8 @@ class OllamaClient:
                 text = body.get("response", "")
                 if text:
                     yield str(text)
+        except Exception as error:
+            raise RuntimeError(f"Ollama response stream: {type(error).__name__}: {error}") from error
         finally:
             response.close()
 
@@ -622,8 +627,9 @@ class ConversationWorker:
             else:
                 self._update_mood(user_request)
         except Exception as error:
-            self._event_log.append("conversation_error", {"error": str(error)})
-            self._state.record_debug("conversation_error", error=str(error))
+            payload = {"generation_id": generation_id, "error": str(error)}
+            self._event_log.append("conversation_error", payload)
+            self._state.record_debug("conversation_error", **payload)
         finally:
             with self._state.locked():
                 self._state.thinking = False

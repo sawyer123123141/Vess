@@ -274,6 +274,40 @@ class VoiceLabSessionTests(unittest.TestCase):
         self.assertTrue(telemetry.wait_timeouts)
         self.assertTrue(all(0.0 < value <= 0.031 for value in telemetry.wait_timeouts))
 
+    def test_terminal_conversation_error_ends_wait_with_original_reason(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry)
+        def fail(generation_id, response, **kwargs):
+            graph.state.update_debug(active_generation=generation_id)
+            graph.state.record_debug("conversation_error", generation_id=generation_id,
+                                     error="Ollama response headers: timed out")
+        graph.emit_generation = fail
+        session = BenchmarkSession(self.config, self.manifest, telemetry,
+                                   dependencies=fake_dependencies(graph))
+        self.addCleanup(session.close)
+        session.start()
+        started = time.perf_counter()
+        result = session.run_trial(self.schedule.warm[10], timeout_seconds=1.0)
+        self.assertEqual(result.status, "failed")
+        self.assertIn("Ollama response headers: timed out", result.error)
+        self.assertLess(time.perf_counter() - started, 0.5)
+        self.assertTrue(any(row["event"] == "conversation_error" for row in result.events))
+
+    def test_stale_conversation_error_does_not_fail_current_generation(self) -> None:
+        telemetry = TelemetrySink()
+        graph = FakeVoiceGraph(telemetry)
+        original = graph.emit_generation
+        def emit(generation_id, response, **kwargs):
+            graph.state.record_debug("conversation_error", generation_id=999, error="old timeout")
+            original(generation_id, response, **kwargs)
+        graph.emit_generation = emit
+        session = BenchmarkSession(self.config, self.manifest, telemetry,
+                                   dependencies=fake_dependencies(graph))
+        self.addCleanup(session.close)
+        session.start()
+        result = session.run_trial(self.schedule.warm[10], timeout_seconds=1.0)
+        self.assertEqual(result.status, "completed", result.error)
+
     def test_warm_latency_starts_after_wav_decode_at_utterance_submission(self) -> None:
         clock = ManualClock()
         telemetry = TelemetrySink(clock=clock)

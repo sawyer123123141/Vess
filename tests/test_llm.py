@@ -19,6 +19,39 @@ PERFORMANCES = {
 
 
 class LlmTests(unittest.TestCase):
+    def test_conversation_error_records_the_failed_generation(self) -> None:
+        class BrokenClient(FakeClient):
+            def stream(self, prompt, config):
+                raise TimeoutError("backend timed out")
+        state = State()
+        log = RecordingLog()
+        worker = ConversationWorker({}, {"neutral": {}}, state, log, BrokenClient(), RecordingVoice())
+        worker.start()
+        worker.submit("Explain rain")
+        worker.close()
+        error = next(payload for name, payload in log.events if name == "conversation_error")
+        self.assertEqual(error, {"generation_id": 1, "error": "backend timed out"})
+        debug_error = next(row for row in state.debug_snapshot()["events"] if row["event"] == "conversation_error")
+        self.assertEqual(debug_error["generation_id"], 1)
+
+    def test_stream_failure_identifies_wait_for_headers(self) -> None:
+        def fail(*args, **kwargs):
+            raise TimeoutError("timed out")
+        with self.assertRaisesRegex(RuntimeError, "response headers.*TimeoutError.*timed out"):
+            list(OllamaClient(opener=fail).stream("Prompt", {}))
+
+    def test_stream_failure_identifies_body_and_closes_response(self) -> None:
+        class BrokenResponse:
+            closed = False
+            def __iter__(self):
+                raise TimeoutError("timed out")
+            def close(self):
+                self.closed = True
+        response = BrokenResponse()
+        with self.assertRaisesRegex(RuntimeError, "response stream.*TimeoutError.*timed out"):
+            list(OllamaClient(opener=lambda *args, **kwargs: response).stream("Prompt", {}))
+        self.assertTrue(response.closed)
+
     def test_first_playback_derives_generation_scoped_conversation_latency(self) -> None:
         state = State()
         voice = RecordingVoice()

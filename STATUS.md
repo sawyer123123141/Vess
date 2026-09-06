@@ -1,6 +1,26 @@
 # Status
 
 Update this at the end of every session. Newest at the top.
+
+## 2026-09-05 — timeout reporting fixed; Ollama cause still unconfirmed
+
+The failed owner's trace contains no command-selection event, so the timeout
+occurred on the spoken-response path. Existing evidence does not distinguish
+waiting for response headers from reading the response stream; no placement,
+model, or timeout default was changed on that basis.
+
+Ollama stream errors now identify the headers/stream boundary and exception
+type. Conversation errors carry their generation ID. Benchmark telemetry waits
+fail promptly on errors from the current generation, ignoring stale-generation
+errors, and preserve the reason and raw events. Already-failed worker results
+no longer acquire misleading missing-success-metric errors during validation.
+
+65 focused LLM, session, result-validation, and supervisor tests passed; diff
+whitespace checks passed. No hardware rerun or full test suite was run. The
+underlying cold Ollama timeout is not claimed fixed. Next owner smoke, using
+the existing standalone launcher with Codex closed, can provide the missing
+network-stage evidence. Existing acceptance artifacts remain untouched.
+
 ## 2026-09-05 — owner hardware smoke rejected; full not started
 
 Reviewed owner-run attempt:

@@ -652,14 +652,32 @@ class BenchmarkSession:
         deadline: float,
         label: str,
     ) -> tuple[dict[str, object], ...]:
+        initial_generation = self._active_generation()
+
+        def failure(rows: tuple[dict[str, object], ...]) -> dict[str, object] | None:
+            # Use telemetry's generation transitions: never take the State lock
+            # while the telemetry condition is held, or fail a replacement on
+            # a late error from its cancelled predecessor.
+            generation = next(
+                (row["active_generation"] for row in reversed(rows)
+                 if row.get("event") == "state_values_updated" and "active_generation" in row),
+                initial_generation,
+            )
+            return next((row for row in rows if row.get("event") == "conversation_error"
+                         and row.get("generation_id") == generation), None)
+
         try:
             snapshot = self._telemetry.wait_for(
-                lambda rows: predicate(rows[offset:]),
+                lambda rows: failure(rows[offset:]) is not None or predicate(rows[offset:]),
                 timeout_seconds=self._remaining(deadline, label),
             )
         except TimeoutError as error:
             raise TimeoutError(f"timed out waiting for {label}") from error
-        return tuple(snapshot[offset:])
+        events = tuple(snapshot[offset:])
+        failed = failure(events)
+        if failed is not None:
+            raise RuntimeError(f"conversation failed while waiting for {label}: {failed.get('error', 'unknown error')}")
+        return events
 
     def _remaining(self, deadline: float, label: str) -> float:
         remaining = deadline - self._dependencies.timeout_clock()

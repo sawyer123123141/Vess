@@ -7,9 +7,16 @@ from tests import test_voice_lab_supervisor as supervisor_tests
 from tests.voice_lab_fixtures import completed_metrics, completed_events
 from voice_lab.evidence import summarize_trials
 from voice_lab.supervisor import run_baseline
+from voice_lab.metrics import validate_result
 
 
 class ResultValidationTests(unittest.TestCase):
+    def test_failed_result_keeps_backend_error_without_success_metric_noise(self):
+        errors = validate_result({"trial_id": "cold-01", "status": "failed",
+                                  "metrics": {}, "events": [], "error": "backend timed out"},
+                                 "cold-01", "ordinary")
+        self.assertEqual(errors, ["backend timed out"])
+
     def setUp(self):
         self.host = supervisor_tests.SupervisorTests()
         self.host.setUp()

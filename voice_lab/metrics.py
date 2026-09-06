@@ -54,6 +54,7 @@ def validate_result(result: object, trial_id: str, category: str) -> list[str]:
         errors.append("child result trial_id does not match scheduled trial")
     if result.get("status") != "completed":
         errors.append(str(result.get("error") or "trial failed"))
+        return errors
     errors.extend(validate_metrics(result.get("metrics")))
     events = result.get("events")
     if not isinstance(events, list) or not events or any(
