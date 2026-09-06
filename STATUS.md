@@ -1,6 +1,34 @@
 # Status
 
 Update this at the end of every session. Newest at the top.
+## 2026-09-05 — owner hardware smoke rejected; full not started
+
+Reviewed owner-run attempt:
+`artifacts/voice-lab/baseline/20260905T234932Z-638fd16658674c2b8dac17b784f40c60/`
+against code `9334d8d86161aff413c3aea0e3d384c19f1d9e0f`.
+
+- Smoke `valid=false`: cold-01 failed, zero completed trials. No warm trials
+  or full attempt ran. The launcher correctly stopped after the failed smoke.
+- Idle gate passed. Recorded owner audio transcribed in 1997.2ms and the wake
+  phrase was accepted. `llm_started` was followed by `conversation_error`
+  (`timed out`) 60.016 seconds later, matching the 60-second HTTP timeout in
+  `brain/llm.py`. No silent-player call was recorded; the trial subsequently
+  failed waiting for that boundary.
+- Returned raw events are retained in `results.jsonl`; the empty metrics
+  object and resulting missing-metric messages are not independent measured
+  failures of every pipeline stage. No response/audio latency is available.
+- Summary reports cleanup complete; the baseline lock is absent and the
+  recorded worker PID was not running at review time.
+- During the LLM wait, sampled dedicated VRAM peaked at 6144MiB and shared GPU
+  memory at about 511MiB. These host samples do not establish the timeout's
+  cause. Ollama's available server log contains no corresponding diagnostic.
+- Rendering continued (2495 render tick events); one 179ms missed frame was
+  recorded. This is not proof of uninterrupted 30fps or live visual acceptance.
+
+No benchmarks were rerun and no runtime settings or existing evidence changed.
+Next investigation: identify why the cold Ollama request timed out and make
+terminal conversation failures surface promptly in the benchmark. Hardware
+smoke/full and the ordinary live mic/speaker/face checks remain pending.
 
 ## 2026-09-05 — integration and visual feedback
 
