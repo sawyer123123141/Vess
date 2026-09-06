@@ -6,6 +6,7 @@ from collections import deque
 from dataclasses import dataclass
 from math import ceil
 import queue
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -820,9 +821,18 @@ def _input_adc_time(time_info: object) -> float | None:
 
 def _make_transcriber(config: dict[str, Any]) -> Callable[[np.ndarray], str]:
     """Create the configured faster-whisper transcriber for live capture."""
+    settings = config.get("whisper", {})
+    engine = str(config.get("voice", {}).get("engine", "kokoro")).strip().lower()
+    if sys.platform == "win32" and settings.get("device", "cpu") == "cuda" and engine in {
+        "kokoro", "chatterbox_turbo",
+    }:
+        # CTranslate2 and PyTorch ship different cuDNN DLL sets on Windows.
+        # Load Torch's complete set first, before CTranslate2 loads its core
+        # DLL; otherwise later TTS can abort on a missing cuDNN symbol.
+        import torch  # noqa: F401
+
     from faster_whisper import WhisperModel
 
-    settings = config.get("whisper", {})
     model = WhisperModel(
         settings.get("model", "small"),
         device=settings.get("device", "cpu"),

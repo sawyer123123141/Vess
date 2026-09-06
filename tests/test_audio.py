@@ -580,6 +580,29 @@ class TranscriberTests(unittest.TestCase):
             },
         )
 
+    def test_windows_cuda_initializes_torch_before_faster_whisper_for_torch_tts(self) -> None:
+        original_import = __import__
+        for platform, device, engine, expected in (
+            ("win32", "cuda", "chatterbox_turbo", ["torch", "faster_whisper"]),
+            ("win32", "cuda", "kokoro", ["torch", "faster_whisper"]),
+            ("win32", "cpu", "chatterbox_turbo", ["faster_whisper"]),
+            ("linux", "cuda", "chatterbox_turbo", ["faster_whisper"]),
+        ):
+            with self.subTest(platform=platform, device=device, engine=engine):
+                imports = []
+                def track_import(name, *args, **kwargs):
+                    if name == "torch":
+                        imports.append(name)
+                        return SimpleNamespace()
+                    if name == "faster_whisper":
+                        imports.append(name)
+                        return SimpleNamespace(WhisperModel=lambda *a, **k: SimpleNamespace())
+                    return original_import(name, *args, **kwargs)
+                config = {"whisper": {"device": device}, "voice": {"engine": engine}}
+                with patch.object(sys, "platform", platform), patch("builtins.__import__", side_effect=track_import):
+                    _make_transcriber(config)
+                self.assertEqual(imports, expected)
+
 
 class RecordingLog:
     def __init__(self) -> None:
