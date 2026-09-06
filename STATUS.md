@@ -2,6 +2,45 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — hardware smoke and full baseline accepted
+
+The standalone owner launcher completed both required stages against local main
+`4bed5369a3d087ad4f86e7fe3e3ed3d7a0bab75b` with the registered input identity.
+The hardware smoke artifact
+`artifacts/voice-lab/baseline/20260906T220004Z-e1074b9db4714bf7a3afb1f2cd82416e/`
+is valid with 4/4 completed trials, zero failures, complete cleanup, and no
+`failure.json`. The full artifact
+`artifacts/voice-lab/baseline/20260906T220340Z-fe7df0143e264725a1ad0d264cb9f4e1/`
+is valid with 35/35 completed trials, zero failures, complete cleanup, and no
+`failure.json`. All six full-run worker PIDs are absent and the baseline lock is
+absent. Every owned worker has host resource samples; worker stderr contains no
+error, exception, traceback, or cuDNN-symbol failure lines.
+
+Full-run warm latency (30 trials) was 403.2/494.0ms p50/p95 transcription,
+546.3/709.9ms first LLM clause, 2.302/3.417s first TTS synthesis, and
+3.334/4.429s to the first silent-player call. Cold latency (5 independently
+started workers) was 352.8/565.2ms transcription, 6.615/12.116s first LLM
+clause, 34.392/51.626s first TTS synthesis, and 41.488/58.598s to the first
+silent-player call. This identifies cold TTS initialization as the largest
+measured startup delay; it is evidence for prioritization, not proof that a
+particular optimization will improve it.
+
+All five interruption trials recorded the primary generation pausing and being
+cancelled for barge-in, followed by replacement-generation playback and drain.
+The harness uses a silent-player call as its playback boundary, so physical
+speaker stop latency remains outside this evidence. Rendering reported three
+missed deadlines across the 35 trials; the p95 of per-trial render p95 was
+0.926ms. Idle-gate p95 was 4.88% CPU, 2% GPU, and 223MiB dedicated VRAM. During
+the workload, GPU p95 was 96% and dedicated VRAM peaked at 7979MiB of the
+reported 8192MiB. This run establishes a baseline only; no comparative speedup
+or winning configuration is claimed.
+
+Hardware smoke and full acceptance are complete. The remaining owner acceptance
+item is one ordinary live microphone/speaker/face check: wake Vess, hear speech,
+interrupt it once, and confirm the face remains responsive. The full test suite
+was not rerun. Owner config, manifest, WAVs, and both Git stashes remain
+preserved.
+
 ## 2026-09-06 — Windows CUDA worker crash fixed; acceptance still pending
 
 The integrated worker diagnostic exposed a separate native-library failure from
