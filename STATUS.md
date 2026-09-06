@@ -2,6 +2,27 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — isolated Qwen cold-load diagnostic completed
+
+Diagnostic evidence (outside acceptance artifacts):
+`C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\cold-load-diagnostics\20260906T135316Z-05fb90fd/`.
+An owned Ollama 0.33.3 server on a temporary loopback port loaded qwen2.5:7b
+and returned one token (`OK`) in 25.203 seconds. The API reported 13.030s load
+and 12.139s prompt evaluation for 33 tokens. The server log confirms 29/29
+layers offloaded to the RTX 3070. This was a short non-streaming diagnostic,
+with a 180s timeout, Codex open, and no Whisper/TTS loaded by the probe; it is
+not a live-pipeline benchmark or acceptance result. No persistent settings changed.
+
+The probe does not reproduce a universal cold-start hang. It does not explain
+why the integrated attempt timed out: prompt and co-resident models differ.
+Next controlled comparison should isolate those differences before changing
+runtime timeout or model placement defaults.
+
+Taskkill initially reported a child termination error. Subsequent read-only
+verification found all three recorded owned PIDs absent and neither temporary
+port listening; `cleanup-verification.json` preserves that follow-up without
+rewriting the original summary. The pre-existing server remained available
+with no model loaded. No hardware acceptance run or test suite was rerun.
 ## 2026-09-06 — repeat smoke times out before Ollama response headers
 
 Owner attempt `artifacts/voice-lab/baseline/20260906T134435Z-c8ac338000dc486aadc35e0ea66abba8/`
