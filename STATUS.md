@@ -2,6 +2,22 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — repeat smoke times out before Ollama response headers
+
+Owner attempt `artifacts/voice-lab/baseline/20260906T134435Z-c8ac338000dc486aadc35e0ea66abba8/`
+ran code `39de457`. Cold-01 failed with `Ollama response headers: TimeoutError:
+timed out`; zero completed trials, full not started. Transcription took
+1841.1ms and wake acceptance succeeded. The conversation error arrived 60.009s
+after llm_started. Cleanup reports complete and the baseline lock is absent.
+
+The rotated `%LOCALAPPDATA%\Ollama\server-1.log` now exposes the previous
+September 5 attempt: Qwen reached model warmup, then the client disconnected
+before llama-server finished loading, yielding HTTP 499 after one minute.
+This supports investigating cold model initialization; it is not a matching
+server trace for today's attempt. No runtime settings changed or benchmarks
+rerun. Next useful diagnostic is an isolated cold-load run with retained
+server output and a bounded observation window, not another unchanged full
+acceptance attempt. Hardware acceptance remains pending.
 ## 2026-09-05 — timeout reporting fixed; Ollama cause still unconfirmed
 
 The failed owner's trace contains no command-selection event, so the timeout
