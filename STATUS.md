@@ -20,11 +20,14 @@ Planner failures produce a deterministic retry response instead of falling
 through to free-form chat. Web search, shell, files, and app control are outside
 this batch.
 
-The design is in
-`docs/superpowers/specs/2026-09-07-conversational-tool-loop-design.md`. A single
+The owner approved the reviewed design in
+`docs/superpowers/specs/2026-09-07-conversational-tool-loop-design.md`. The
+test-first execution sequence is in
+`docs/superpowers/plans/2026-09-07-conversational-tool-loop.md`; implementation
+has not started. A single
 warm local Ollama feasibility probe used recent messages to resolve “I said
 turquoise” as `set_color_hex #40E0D0` in 1.625 seconds; this is not a benchmark
-or speed claim. Implementation awaits owner review of the written spec.
+or speed claim.
 
 ## 2026-09-07 — deterministic appearance commands replace unreliable chat
 
