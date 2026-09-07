@@ -198,8 +198,9 @@ metadata safety, but will not pretend to measure naturalness.
 
 ## Audition workflow and evidence
 
-Extend the existing `tools/voice_lab.py tts` path rather than introduce another
-benchmark runner. An audition mode will:
+Extend the existing `tools/voice_lab.py` CLI with an audition mode backed by the
+same TTS engine and waveform helpers rather than introduce an unrelated
+benchmark entry point. The audition mode will:
 
 1. load the current mood and performance definitions without mutating them;
 2. synthesize the same small registered phrase set in neutral and each selected
@@ -213,10 +214,11 @@ benchmark runner. An audition mode will:
 
 The audition performs one unscored neutral warm-up before comparison audio. For
 each registered phrase and take, every profile uses the same recorded random
-seed. Profile order is balanced with a recorded deterministic shuffle so one
-style is not consistently favored by warmer caches or run position. Runtime
-conversation remains naturally stochastic; seed control exists only in the
-developer audition path.
+seed. Profile order starts from a recorded deterministic shuffle and rotates
+between phrase/take groups, so each profile occupies every ordinal position
+once per complete rotation and one style is not consistently favored by warmer
+caches or run position. Runtime conversation remains naturally stochastic;
+seed control exists only in the developer audition path.
 
 WAV filenames use opaque sample IDs. A separate answer-key JSON maps sample IDs
 to resolved styles after listening, so the owner can compare clips without the
