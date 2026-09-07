@@ -1027,13 +1027,20 @@ class InterruptingFakeOllamaClient(FakeOllamaClient):
 
 
 class FakeTtsEngine:
-    def synthesize(self, _text, _performance):
+    def synthesize(self, _text, _performance, *, style=None):
         return SynthesisResult(np.ones(2400, dtype=np.float32), 24_000)
 
-    def synthesize_cancellable(self, text, performance, should_cancel):
+    def synthesize_cancellable(
+        self,
+        text,
+        performance,
+        should_cancel,
+        *,
+        style=None,
+    ):
         if should_cancel():
             raise AssertionError("ordinary generation unexpectedly became stale")
-        return self.synthesize(text, performance)
+        return self.synthesize(text, performance, style=style)
 
 
 def fake_dependencies(graph: FakeVoiceGraph) -> SessionDependencies:

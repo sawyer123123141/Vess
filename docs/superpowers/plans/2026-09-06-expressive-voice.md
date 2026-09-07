@@ -545,10 +545,10 @@ git commit -m "feat(voice): make sentence delivery explicitly expressive"
 **Interfaces:**
 - Produces: `AuditionProfile(name: str, mood: str, performance: PerformanceCue)`.
 - Produces: `AuditionSample(sample_id: str, text_id: str, text: str, take: int, seed: int, order: int, profile: AuditionProfile, style: VocalStyle)`.
-- Produces: `build_audition_schedule(profiles, texts, takes, schedule_seed) -> tuple[AuditionSample, ...]`.
+- Produces: `build_audition_schedule(profiles, texts, takes, schedule_seed, resolver) -> tuple[AuditionSample, ...]`; the resolver is required because every frozen sample records its resolved style.
 - Produces: `CodeIdentity(head_sha: str, dirty: bool, diff_sha256: str | None)`.
 - Produces: `AuditionDependencies(now_utc, new_run_id, code_identity, perf_counter, set_seed, write_wave_exclusive)` so unit tests control time, identity, randomness, timing, and I/O boundaries. These are callables with signatures `() -> datetime`, `() -> str`, `(Path) -> CodeIdentity`, `() -> float`, `(int) -> None`, and `(Path, SynthesisResult) -> None`.
-- Produces: `run_audition(root, engine, resolver, *, takes, schedule_seed, client=None, skip_dialogue=False, dependencies=None) -> tuple[int, Path]`.
+- Produces: `run_audition(root, engine, resolver, *, takes, schedule_seed, client=None, skip_dialogue=False, config=None, config_source=None, dependencies=None) -> tuple[int, Path]`.
 - Produces CLI: `python tools/voice_lab.py audition --takes 1 --schedule-seed 20260906`.
 - Produces new immutable artifact directories under `artifacts/voice-lab/auditions/`.
 - Consumes: Tasks 1–2 resolver, cue/event contract, Chatterbox engine contract, prompt builder, and existing `write_wave` measurement utilities.
@@ -692,9 +692,10 @@ audition = subparsers.add_parser("audition", help="generate blind expressive voi
 audition.add_argument("--takes", type=int, default=1)
 audition.add_argument("--schedule-seed", type=int, default=20260906)
 audition.add_argument("--skip-dialogue", action="store_true")
+audition.add_argument("--config", type=Path, default=ROOT / "config.json")
 ```
 
-Validate `takes >= 1`. Add the dispatch branch in `main`. `_run_audition` loads copies of repository config, moods, and performance definitions; creates the configured engine and resolver; creates an `OllamaClient` unless `--skip-dialogue` is present; calls the exact `run_audition` interface above; and prints only the artifact path and completion/failure counts. It must not mutate or write any source definition.
+Validate `takes >= 1`. Add the dispatch branch in `main`. `_run_audition` reads the selected config without modifying it, loads repository mood/performance definitions, creates the configured engine and resolver, creates an `OllamaClient` unless `--skip-dialogue` is present, calls the exact `run_audition` interface above, and prints only the artifact path and completion/failure counts. The manifest records the selected config path and canonical content hash. This allows branch code to use the owner's protected local CUDA/Chatterbox config without copying or changing it.
 
 Extend `tools.benchmark_tts.write_wave` with a keyword-only `exclusive: bool = False`. Preserve its current behavior by default; the audition dependency binds `exclusive=True`. Add one benchmark helper test that an existing path raises `FileExistsError` and retains its original bytes.
 
@@ -742,7 +743,7 @@ Verify branch cleanliness and protected assets, then give the owner this PowerSh
 
 ```powershell
 cd C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\benchmark-hardening
-& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" tools\voice_lab.py audition --takes 1 --schedule-seed 20260906
+& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" tools\voice_lab.py audition --takes 1 --schedule-seed 20260906 --config C:\Users\sawye\Vess\config.json
 ```
 
 Run the branch command from the isolated worktree because local `main` does not contain the audition command yet. Do not merge candidate profiles into local `main` before listening. Review the artifact for complete rows and failure markers, then ask the owner to listen to opaque WAV IDs before opening `answer-key.json`. Tune only profiles marked “too weak” or “too theatrical.” Once the owner selects profiles, rerun focused tests, integrate to local `main`, and use the existing standalone acceptance launcher for a new smoke/full comparison.

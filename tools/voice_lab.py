@@ -70,6 +70,15 @@ def build_parser() -> argparse.ArgumentParser:
     modes.add_argument("--dry-run", action="store_true")
     modes.add_argument("--smoke", action="store_true")
     baseline.add_argument("--intended-variable")
+
+    audition = subparsers.add_parser(
+        "audition",
+        help="generate blind expressive voice evidence",
+    )
+    audition.add_argument("--takes", type=int, default=1)
+    audition.add_argument("--schedule-seed", type=int, default=20260906)
+    audition.add_argument("--skip-dialogue", action="store_true")
+    audition.add_argument("--config", type=Path, default=ROOT / "config.json")
     return parser
 
 
@@ -229,6 +238,44 @@ def _run_baseline(args: argparse.Namespace) -> int:
     return code
 
 
+def _run_audition(args: argparse.Namespace) -> int:
+    from brain.llm import OllamaClient
+    from output.tts.factory import create_tts_engine
+    from performance import load_performance_definitions
+    from voice_lab.audition import run_audition
+    from voice_style import VoiceStyleResolver
+
+    if args.takes < 1:
+        raise ValueError("takes must be at least 1")
+    config_path = _manifest_path(args.config)
+    config = deepcopy(json.loads(config_path.read_text(encoding="utf-8")))
+    moods = json.loads((ROOT / "moods.json").read_text(encoding="utf-8"))
+    performances = load_performance_definitions(
+        json.loads((ROOT / "performance.json").read_text(encoding="utf-8"))
+    )
+    engine = create_tts_engine(config)
+    resolver = VoiceStyleResolver(moods, performances)
+    client = None if args.skip_dialogue else OllamaClient()
+    code, artifact = run_audition(
+        ROOT,
+        engine,
+        resolver,
+        takes=args.takes,
+        schedule_seed=args.schedule_seed,
+        client=client,
+        skip_dialogue=args.skip_dialogue,
+        config=config,
+        config_source=config_path,
+    )
+    rows_path = artifact / "results.jsonl"
+    rows = rows_path.read_text(encoding="utf-8").splitlines() if rows_path.exists() else []
+    completed = sum(bool(json.loads(row).get("success")) for row in rows)
+    failed = len(rows) - completed
+    print(f"audition: completed={completed}, failed={failed}")
+    print(f"artifacts: {artifact.resolve()}")
+    return code
+
+
 def _manifest_path(value: Path | str) -> Path:
     path = Path(value)
     return path.resolve() if path.is_absolute() else (ROOT / path).resolve()
@@ -249,6 +296,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run_record(args)
         if args.command == "baseline":
             return _run_baseline(args)
+        if args.command == "audition":
+            return _run_audition(args)
         raise RuntimeError(f"unknown Voice Lab command: {args.command}")
     except (ValueError, RuntimeError) as error:
         print(f"error: {error}", file=sys.stderr)

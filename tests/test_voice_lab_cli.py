@@ -2,11 +2,13 @@
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from tools.voice_lab import (
+    _run_audition,
     _run_baseline,
     _run_record,
     artifact_path,
@@ -25,6 +27,22 @@ class VoiceLabCliTests(unittest.TestCase):
         whisper = parser.parse_args(["whisper", "--manifest", "corpus.json", "--beam-size", "1", "5"])
         self.assertEqual(endpoint.silence, [0.30, 0.40])
         self.assertEqual(whisper.beam_size, [1, 5])
+
+    def test_parser_accepts_reproducible_audition_options(self) -> None:
+        args = build_parser().parse_args([
+            "audition",
+            "--takes",
+            "2",
+            "--schedule-seed",
+            "17",
+            "--skip-dialogue",
+            "--config",
+            "C:/owner/config.json",
+        ])
+        self.assertEqual(args.takes, 2)
+        self.assertEqual(args.schedule_seed, 17)
+        self.assertTrue(args.skip_dialogue)
+        self.assertEqual(args.config, Path("C:/owner/config.json"))
 
     def test_whisper_variant_copies_config_without_mutating_original(self) -> None:
         config = {"whisper": {"beam_size": 5}, "audio": {"silence_seconds": 0.45}}
@@ -90,6 +108,25 @@ class VoiceLabCliTests(unittest.TestCase):
         ):
             self.assertEqual(_run_record(args), 0)
         record.assert_called_once_with(manifest, {"device": 3}, replace=True)
+
+    def test_audition_dispatches_without_loading_hardware_in_cli_tests(self) -> None:
+        args = build_parser().parse_args([
+            "audition", "--takes", "2", "--schedule-seed", "17", "--skip-dialogue"
+        ])
+        engine = object()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("output.tts.factory.create_tts_engine", return_value=engine),
+            patch(
+                "voice_lab.audition.run_audition",
+                return_value=(0, Path(directory)),
+            ) as run,
+        ):
+            self.assertEqual(_run_audition(args), 0)
+        self.assertIs(run.call_args.args[1], engine)
+        self.assertEqual(run.call_args.kwargs["takes"], 2)
+        self.assertEqual(run.call_args.kwargs["schedule_seed"], 17)
+        self.assertTrue(run.call_args.kwargs["skip_dialogue"])
 
 
 if __name__ == "__main__":

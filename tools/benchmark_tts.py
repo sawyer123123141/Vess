@@ -92,11 +92,25 @@ def write_results(path: Path, rows: Sequence[dict[str, object]]) -> None:
     path.write_text(json.dumps(list(rows), indent=2) + "\n", encoding="utf-8")
 
 
-def write_wave(path: Path, result: SynthesisResult) -> None:
+def write_wave(
+    path: Path,
+    result: SynthesisResult,
+    *,
+    exclusive: bool = False,
+) -> None:
     """Write one benchmark waveform without importing soundfile in CI imports."""
     import soundfile
 
     path.parent.mkdir(parents=True, exist_ok=True)
+    if exclusive:
+        with path.open("xb") as handle:
+            soundfile.write(
+                handle,
+                result.audio,
+                result.sample_rate,
+                format="WAV",
+            )
+        return
     soundfile.write(path, result.audio, result.sample_rate)
 
 

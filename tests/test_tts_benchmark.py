@@ -116,6 +116,15 @@ class TtsBenchmarkTests(unittest.TestCase):
         np.testing.assert_array_equal(calls[0][1], result.audio)
         self.assertEqual(calls[0][2], 16_000)
 
+    def test_exclusive_wave_write_preserves_existing_bytes(self) -> None:
+        result = SynthesisResult(np.array([0.1], dtype=np.float32), 16_000)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.wav"
+            path.write_bytes(b"owner-data")
+            with self.assertRaises(FileExistsError):
+                write_wave(path, result, exclusive=True)
+            self.assertEqual(path.read_bytes(), b"owner-data")
+
 
 if __name__ == "__main__":
     unittest.main()

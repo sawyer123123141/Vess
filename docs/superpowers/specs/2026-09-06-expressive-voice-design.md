@@ -203,6 +203,8 @@ same TTS engine and waveform helpers rather than introduce an unrelated
 benchmark entry point. The audition mode will:
 
 1. load the current mood and performance definitions without mutating them;
+   accept a read-only config path so isolated branch code can use the owner's
+   current local engine/device settings;
 2. synthesize the same small registered phrase set in neutral and each selected
    mood/performance profile;
 3. write one WAV per phrase/profile plus a JSON manifest containing code SHA,
