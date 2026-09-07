@@ -42,6 +42,16 @@ PERFORMANCES = load_performance_definitions({
 
 
 class AnimatorTests(unittest.TestCase):
+    def test_pupil_scale_changes_both_rendered_pupil_radii(self) -> None:
+        state = State(pupil_scale=1.35)
+        animator = FaceAnimator(MOODS, PERFORMANCES, seed=1)
+
+        animator.tick(state, 1.0)
+        shape = animator.debug_snapshot()["shape"]
+
+        self.assertAlmostEqual(shape["l_pupil_r"], 4.0 * 1.35, places=3)
+        self.assertAlmostEqual(shape["r_pupil_r"], 3.0 * 1.35, places=3)
+
     def test_thinking_pulse_is_subtle_and_releases_without_a_brightness_jump(self) -> None:
         state = State(thinking=True, brightness=0.7)
         animator = FaceAnimator(MOODS, PERFORMANCES, seed=1)

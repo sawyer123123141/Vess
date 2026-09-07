@@ -2,6 +2,32 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — deterministic appearance commands replace unreliable chat
+
+The owner considers the current face/voice mood match good enough for this
+stage and prefers moving to command reliability. In the reported failure,
+“make it even brighter” produced “How about a neon pink? It'll really pop!”
+without any command-selection or command-execution event. The cause was
+structural: only six named colors existed, the candidate gate required a known
+color in the same utterance, pupil size had no command, and even an obvious
+color instruction required a second nondeterministic LLM selection call.
+
+The smallest command batch now resolves clear allowlisted appearance requests
+locally: named eye colors plus reset, relative brighter/dimmer changes bounded
+to `0.25-1.0`, and small/normal/large pupil sizes. Examples such as “change
+your eye color to red,” “make it even brighter,” and “make your pupils bigger”
+bypass command selection, execute through the same validating registry, and
+use the normal delivered-turn lifecycle. Ambiguous command candidates retain
+the existing model selector and generation-freshness checks. Command execution
+publishes the applied eye color, brightness, and pupil scale in live debug
+values, and pupil scale is applied by the existing animator before rendering.
+
+Focused command parsing, validation, execution, atomic commit, error cleanup,
+web endpoint, conversation, state, face, and animator coverage passes 92/92.
+No speed result is claimed from these unit-level checks. A short live owner
+review of color, repeated brightness, and pupil-size commands is the remaining
+gate for this batch.
+
 ## 2026-09-07 — interrupted annoyed delivery now matches its face
 
 The owner's focused annoyed-voice review preferred dry-reference variants C

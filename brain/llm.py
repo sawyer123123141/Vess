@@ -717,43 +717,54 @@ class ConversationWorker:
         llm_started_at: float,
     ) -> bool:
         registry = self._command_registry
-        if registry is None or not registry.is_candidate(user_request):
+        if registry is None:
             return False
-
-        self._state.record_debug(
-            "command_selection_started",
-            request=user_request,
-            generation_id=generation_id,
-        )
-        try:
-            selection = self._client.select_command(
-                user_request,
-                registry.catalog(),
-                self._config,
-            )
-        except Exception as error:
+        matcher = getattr(registry, "match_explicit", None)
+        call = matcher(user_request) if callable(matcher) else None
+        if call is not None:
             self._state.record_debug(
-                "command_selection_error",
+                "command_matched",
+                request=user_request,
                 generation_id=generation_id,
-                error=str(error),
+                name=call.name,
             )
-            return False
-
-        if not self._is_latest(generation_id):
+        else:
+            if not registry.is_candidate(user_request):
+                return False
             self._state.record_debug(
-                "stale_response_cancelled",
+                "command_selection_started",
+                request=user_request,
                 generation_id=generation_id,
             )
-            return True
-
-        call = registry.validate(selection)
-        if call is None:
-            if selection is not None:
+            try:
+                selection = self._client.select_command(
+                    user_request,
+                    registry.catalog(),
+                    self._config,
+                )
+            except Exception as error:
                 self._state.record_debug(
-                    "command_selection_rejected",
+                    "command_selection_error",
+                    generation_id=generation_id,
+                    error=str(error),
+                )
+                return False
+
+            if not self._is_latest(generation_id):
+                self._state.record_debug(
+                    "stale_response_cancelled",
                     generation_id=generation_id,
                 )
-            return False
+                return True
+
+            call = registry.validate(selection)
+            if call is None:
+                if selection is not None:
+                    self._state.record_debug(
+                        "command_selection_rejected",
+                        generation_id=generation_id,
+                    )
+                return False
 
         try:
             with self._request_lock:

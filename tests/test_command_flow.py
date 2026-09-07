@@ -33,7 +33,7 @@ class CommandFlowTests(unittest.TestCase):
         with state.locked():
             self.assertIsNone(state.color)
 
-    def test_valid_command_executes_once_and_uses_delivered_turn_lifecycle(self) -> None:
+    def test_explicit_command_bypasses_selector_and_uses_delivered_turn_lifecycle(self) -> None:
         state = State()
         log = RecordingLog()
         client = RecordingClient(selection={"name": "set_color", "arguments": {"name": "blue"}})
@@ -47,7 +47,7 @@ class CommandFlowTests(unittest.TestCase):
 
         with state.locked():
             self.assertEqual(state.color, (10, 20, 30))
-        self.assertEqual(client.select_requests, ["turn blue"])
+        self.assertEqual(client.select_requests, [])
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual(client.mood_requests, [])
         self.assertEqual([text for _, text in voice.clauses], ["Blue."])
@@ -62,6 +62,27 @@ class CommandFlowTests(unittest.TestCase):
             ),
             log.events,
         )
+        self.assertIn(
+            "command_matched",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_relative_brightness_followup_executes_instead_of_chatting(self) -> None:
+        state = State()
+        client = RecordingClient(selection=None)
+        voice = DeliveringVoice()
+        worker = _worker(state, client, voice)
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("make it even brighter")
+        worker.close()
+
+        with state.locked():
+            self.assertEqual(state.brightness, 0.85)
+        self.assertEqual(client.select_requests, [])
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual([text for _, text in voice.clauses], ["Brighter."])
 
     def test_invalid_selector_output_falls_through_to_normal_conversation(self) -> None:
         state = State()
@@ -73,10 +94,10 @@ class CommandFlowTests(unittest.TestCase):
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("turn blue")
+        worker.submit("turn blue or red")
         worker.close()
 
-        self.assertEqual(client.select_requests, ["turn blue"])
+        self.assertEqual(client.select_requests, ["turn blue or red"])
         self.assertEqual(client.stream_requests, 1)
         self.assertEqual([text for _, text in voice.clauses], ["Normal answer."])
         with state.locked():
@@ -92,7 +113,7 @@ class CommandFlowTests(unittest.TestCase):
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("turn blue")
+        worker.submit("turn blue or red")
         worker.close()
 
         self.assertEqual(client.stream_requests, 1)
@@ -109,7 +130,7 @@ class CommandFlowTests(unittest.TestCase):
         voice.delivery_callback = worker.handle_delivery
         worker.start()
 
-        worker.submit("turn blue")
+        worker.submit("turn blue or red")
         self.assertTrue(client.selection_started.wait(timeout=0.5))
         worker.submit("what time is it?")
         client.release_selection.set()

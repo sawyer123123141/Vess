@@ -35,6 +35,7 @@ class State:
     # appearance
     color: tuple[int, int, int] | None = None
     brightness: float = 0.7
+    pupil_scale: float = 1.0
 
     # perception
     person_present: bool = False

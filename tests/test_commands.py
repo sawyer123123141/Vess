@@ -21,7 +21,7 @@ class CommandRegistryTests(unittest.TestCase):
             self.state,
         )
 
-    def test_catalog_exposes_only_the_executable_set_color_command(self) -> None:
+    def test_catalog_exposes_only_executable_appearance_commands(self) -> None:
         self.assertEqual(
             self.registry.catalog(),
             {
@@ -32,7 +32,24 @@ class CommandRegistryTests(unittest.TestCase):
                             "values": ["blue", "red"],
                         }
                     }
-                }
+                },
+                "reset_color": {"arguments": {}},
+                "adjust_brightness": {
+                    "arguments": {
+                        "direction": {
+                            "type": "string",
+                            "values": ["up", "down"],
+                        }
+                    }
+                },
+                "set_pupil_size": {
+                    "arguments": {
+                        "size": {
+                            "type": "string",
+                            "values": ["small", "normal", "large"],
+                        }
+                    }
+                },
             },
         )
 
@@ -45,6 +62,40 @@ class CommandRegistryTests(unittest.TestCase):
         self.assertFalse(self.registry.is_candidate("Can you explain why lights turn red?"))
         self.assertFalse(self.registry.is_candidate("blue is my favorite color"))
         self.assertFalse(self.registry.is_candidate("turn green"))
+
+    def test_explicit_appearance_commands_are_matched_without_a_model(self) -> None:
+        cases = {
+            "change your eye color to red": CommandCall(
+                "set_color", {"name": "red"}
+            ),
+            "reset your eye color": CommandCall("reset_color", {}),
+            "make it even brighter": CommandCall(
+                "adjust_brightness", {"direction": "up"}
+            ),
+            "make your eyes dimmer": CommandCall(
+                "adjust_brightness", {"direction": "down"}
+            ),
+            "make your pupils bigger": CommandCall(
+                "set_pupil_size", {"size": "large"}
+            ),
+            "make your pupils smaller": CommandCall(
+                "set_pupil_size", {"size": "small"}
+            ),
+            "set pupil size to normal": CommandCall(
+                "set_pupil_size", {"size": "normal"}
+            ),
+        }
+        for utterance, expected in cases.items():
+            with self.subTest(utterance=utterance):
+                self.assertEqual(self.registry.match_explicit(utterance), expected)
+
+        for utterance in (
+            "red is my favorite color",
+            "why are your pupils bigger?",
+            "the room looks brighter",
+        ):
+            with self.subTest(utterance=utterance):
+                self.assertIsNone(self.registry.match_explicit(utterance))
 
     def test_validate_accepts_only_exact_allowlisted_call_shape(self) -> None:
         self.assertEqual(
@@ -61,6 +112,8 @@ class CommandRegistryTests(unittest.TestCase):
             {"name": "set_color", "arguments": {"name": "blue", "extra": "x"}},
             {"name": "set_color", "arguments": "blue"},
             {"name": "set_color", "arguments": {"name": "blue"}, "extra": True},
+            {"name": "adjust_brightness", "arguments": {"direction": "sideways"}},
+            {"name": "set_pupil_size", "arguments": {"size": "huge"}},
             ["set_color", "blue"],
             None,
         )
@@ -78,6 +131,19 @@ class CommandRegistryTests(unittest.TestCase):
             result.event_payload,
             {"name": "set_color", "arguments": {"name": "blue"}},
         )
+
+    def test_execute_updates_brightness_and_pupil_size_with_bounded_values(self) -> None:
+        self.registry.execute(CommandCall("adjust_brightness", {"direction": "up"}))
+        self.registry.execute(CommandCall("adjust_brightness", {"direction": "up"}))
+        self.registry.execute(CommandCall("adjust_brightness", {"direction": "up"}))
+        self.registry.execute(CommandCall("set_pupil_size", {"size": "large"}))
+
+        with self.state.locked():
+            self.assertEqual(self.state.brightness, 1.0)
+            self.assertEqual(self.state.pupil_scale, 1.35)
+        values = self.state.debug_snapshot()["values"]
+        self.assertEqual(values["brightness"], 1.0)
+        self.assertEqual(values["pupil_scale"], 1.35)
 
     def test_execute_rejects_unvalidated_calls_instead_of_trusting_callers(self) -> None:
         with self.assertRaises(ValueError):

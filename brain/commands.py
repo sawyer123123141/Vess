@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 
 
-_CONTROL_VERBS = {"change", "make", "set", "turn"}
+_CONTROL_VERBS = {"change", "make", "reset", "set", "turn"}
 _POLITE_AUXILIARIES = {"can", "could", "will", "would"}
+_PUPIL_SCALES = {"small": 0.65, "normal": 1.0, "large": 1.35}
+_BRIGHTNESS_STEP = 0.15
+_BRIGHTNESS_MIN = 0.25
+_BRIGHTNESS_MAX = 1.0
 
 
 @dataclass(frozen=True)
@@ -59,11 +63,65 @@ class CommandRegistry:
                         "values": list(self._colors),
                     }
                 }
-            }
+            },
+            "reset_color": {"arguments": {}},
+            "adjust_brightness": {
+                "arguments": {
+                    "direction": {
+                        "type": "string",
+                        "values": ["up", "down"],
+                    }
+                }
+            },
+            "set_pupil_size": {
+                "arguments": {
+                    "size": {
+                        "type": "string",
+                        "values": list(_PUPIL_SCALES),
+                    }
+                }
+            },
         }
+
+    def match_explicit(self, text: str) -> CommandCall | None:
+        """Resolve an unambiguous appearance instruction without an LLM call."""
+        tokens = _tokens(text)
+        verb_index = _command_verb_index(tokens)
+        if verb_index is None:
+            return None
+        verb = tokens[verb_index]
+        tail = tokens[verb_index + 1 :]
+
+        colors = [name for name in self._colors if name in tail]
+        if len(colors) == 1:
+            return CommandCall("set_color", {"name": colors[0]})
+
+        appearance_words = {"color", "colour", "eye", "eyes"}
+        if verb == "reset" and appearance_words.intersection(tail):
+            return CommandCall("reset_color", {})
+
+        if "brighter" in tail or (
+            "brightness" in tail and ("up" in tail or "bright" in tail)
+        ):
+            return CommandCall("adjust_brightness", {"direction": "up"})
+        if "dimmer" in tail or (
+            "brightness" in tail and ("down" in tail or "dim" in tail)
+        ):
+            return CommandCall("adjust_brightness", {"direction": "down"})
+
+        if {"pupil", "pupils"}.intersection(tail):
+            if {"small", "smaller"}.intersection(tail):
+                return CommandCall("set_pupil_size", {"size": "small"})
+            if {"large", "larger", "big", "bigger"}.intersection(tail):
+                return CommandCall("set_pupil_size", {"size": "large"})
+            if {"normal", "default", "reset"}.intersection(tail):
+                return CommandCall("set_pupil_size", {"size": "normal"})
+        return None
 
     def is_candidate(self, text: str) -> bool:
         """Cheaply reject ordinary conversation before any command-model call."""
+        if self.match_explicit(text) is not None:
+            return True
         tokens = _tokens(text)
         verb_index = _command_verb_index(tokens)
         if verb_index is None:
@@ -71,18 +129,28 @@ class CommandRegistry:
         return any(token in self._colors for token in tokens[verb_index + 1 :])
 
     def validate(self, payload: object) -> CommandCall | None:
-        """Accept only the exact declared set_color shape and allowlisted value."""
+        """Accept only exact catalog shapes and allowlisted values."""
         if not isinstance(payload, dict) or set(payload) != {"name", "arguments"}:
             return None
-        if payload.get("name") != "set_color":
-            return None
+        name = payload.get("name")
         arguments = payload.get("arguments")
-        if not isinstance(arguments, dict) or set(arguments) != {"name"}:
+        if not isinstance(arguments, dict):
             return None
-        color_name = arguments.get("name")
-        if not isinstance(color_name, str) or color_name not in self._colors:
-            return None
-        return CommandCall("set_color", {"name": color_name})
+        if name == "set_color" and set(arguments) == {"name"}:
+            color_name = arguments.get("name")
+            if isinstance(color_name, str) and color_name in self._colors:
+                return CommandCall("set_color", {"name": color_name})
+        elif name == "reset_color" and not arguments:
+            return CommandCall("reset_color", {})
+        elif name == "adjust_brightness" and set(arguments) == {"direction"}:
+            direction = arguments.get("direction")
+            if direction in ("up", "down"):
+                return CommandCall("adjust_brightness", {"direction": direction})
+        elif name == "set_pupil_size" and set(arguments) == {"size"}:
+            size = arguments.get("size")
+            if isinstance(size, str) and size in _PUPIL_SCALES:
+                return CommandCall("set_pupil_size", {"size": size})
+        return None
 
     def execute(self, call: CommandCall) -> CommandResult:
         """Execute one already-declared command, revalidating the public input."""
@@ -92,14 +160,45 @@ class CommandRegistry:
         if validated is None:
             raise ValueError("command call is not allowed by the registry")
 
-        color_name = str(validated.arguments["name"])
-        with self._state.locked():
-            self._state.color = self._colors[color_name]
+        arguments = dict(validated.arguments)
+        if validated.name == "set_color":
+            color_name = str(arguments["name"])
+            with self._state.locked():
+                self._state.color = self._colors[color_name]
+            spoken_response = f"{color_name.capitalize()}."
+        elif validated.name == "reset_color":
+            with self._state.locked():
+                self._state.color = None
+            spoken_response = "Back to normal."
+        elif validated.name == "adjust_brightness":
+            direction = str(arguments["direction"])
+            change = _BRIGHTNESS_STEP if direction == "up" else -_BRIGHTNESS_STEP
+            with self._state.locked():
+                self._state.brightness = min(
+                    _BRIGHTNESS_MAX,
+                    max(_BRIGHTNESS_MIN, round(self._state.brightness + change, 2)),
+                )
+            spoken_response = "Brighter." if direction == "up" else "Dimmer."
+        else:
+            size = str(arguments["size"])
+            with self._state.locked():
+                self._state.pupil_scale = _PUPIL_SCALES[size]
+            spoken_response = {
+                "small": "Smaller pupils.",
+                "normal": "Normal pupils.",
+                "large": "Bigger pupils.",
+            }[size]
 
-        arguments = {"name": color_name}
+        with self._state.locked():
+            debug_values = {
+                "eye_color": self._state.color,
+                "brightness": self._state.brightness,
+                "pupil_scale": self._state.pupil_scale,
+            }
+        self._state.update_debug(**debug_values)
         return CommandResult(
-            spoken_response=f"{color_name.capitalize()}.",
-            event_payload={"name": "set_color", "arguments": arguments},
+            spoken_response=spoken_response,
+            event_payload={"name": validated.name, "arguments": arguments},
         )
 
 

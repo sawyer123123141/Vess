@@ -243,6 +243,7 @@ class FaceAnimator:
             performance = state.performance
             color_override = state.color
             brightness = state.brightness
+            pupil_scale = state.pupil_scale
             person_pos = state.person_pos
             thinking = state.thinking
             listening = state.listening
@@ -321,6 +322,8 @@ class FaceAnimator:
         }
         for key in _PERFORMANCE_SHAPE_KEYS:
             shape[key] += self.performance_current[key]
+        shape["l_pupil_r"] *= pupil_scale
+        shape["r_pupil_r"] *= pupil_scale
         shape["l_h"] = max(shape["l_h"], 2.0)
         shape["r_h"] = max(shape["r_h"], 2.0)
         shape["l_slant"] = _clamp(shape["l_slant"], 4.0)
