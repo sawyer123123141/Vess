@@ -5,7 +5,14 @@ import time
 import unittest
 from unittest.mock import patch
 
-from brain.llm import ConversationWorker, OllamaClient, SpeechClause, build_prompt, split_clauses
+from brain.llm import (
+    ConversationWorker,
+    OllamaClient,
+    SpeechClause,
+    TurnPlan,
+    build_prompt,
+    split_clauses,
+)
 from brain.memory import append_conversation_turn
 from performance import PerformanceCue
 from state import State
@@ -66,7 +73,10 @@ class LlmTests(unittest.TestCase):
             performances=PERFORMANCES,
         )
 
-        with patch("brain.llm.time.perf_counter", side_effect=[11.0, 12.0]):
+        with patch(
+            "brain.llm.time.perf_counter",
+            side_effect=[11.0, 11.1, 11.2, 12.0],
+        ):
             worker.start()
             worker.submit_with_timing(
                 "Tell me something",
@@ -316,6 +326,10 @@ class LlmTests(unittest.TestCase):
         self.assertLess(prompt.index("You are Vess"), prompt.index("Current state:"))
         self.assertIn("human body", prompt.lower())
         self.assertIn("do not invent", prompt.lower())
+        self.assertIn(
+            "Never claim you changed state or used a tool unless a verified result",
+            prompt,
+        )
         self.assertIn("Mood: annoyed. You're mildly irritated.", prompt)
         self.assertIn("Recent conversation:", prompt)
         self.assertIn("User: How was your day?", prompt)
@@ -538,7 +552,14 @@ class LlmTests(unittest.TestCase):
         events = state.debug_snapshot()["events"]
         self.assertEqual(
             [event["event"] for event in events],
-            ["llm_started", "mood_changed", "llm_first_clause", "llm_complete"],
+            [
+                "llm_started",
+                "turn_plan_started",
+                "turn_plan_completed",
+                "mood_changed",
+                "llm_first_clause",
+                "llm_complete",
+            ],
         )
         first_clause = next(event for event in events if event["event"] == "llm_first_clause")
         self.assertIn("latency_ms", first_clause)
@@ -622,19 +643,27 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(voice.cues[0].event, "sigh")
         self.assertTrue(all(cue.event is None for cue in voice.cues[1:]))
 
-    def test_mood_classification_failure_does_not_block_the_reply(self) -> None:
-        class MoodFailureClient(FakeClient):
-            def classify_mood(self, transcript, mood_names, config):
-                raise TimeoutError("mood timed out")
+    def test_planner_failure_uses_deterministic_retry_without_streaming(self) -> None:
+        class PlanningFailureClient(FakeClient):
+            def __init__(self) -> None:
+                self.stream_requests = 0
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                raise TimeoutError("planner timed out")
+
+            def stream(self, prompt, config):
+                self.stream_requests += 1
+                return super().stream(prompt, config)
 
         state = State()
         voice = RecordingVoice()
+        client = PlanningFailureClient()
         worker = ConversationWorker(
             {"personas": {"friendly": "Warm."}},
             {"neutral": {}},
             state,
             RecordingLog(),
-            MoodFailureClient(),
+            client,
             voice,
             performances=PERFORMANCES,
         )
@@ -643,9 +672,19 @@ class LlmTests(unittest.TestCase):
         worker.submit("Tell me something")
         worker.close()
 
-        self.assertEqual(voice.clauses, [("First, then second.", "thoughtful")])
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(
+            voice.clauses,
+            [("Sorry, I lost track of that. Try again?", "neutral")],
+        )
+        with state.locked():
+            self.assertFalse(state.thinking)
         self.assertIn(
-            "mood_classification_error",
+            "turn_plan_error",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+        self.assertNotIn(
+            "command_executed",
             [event["event"] for event in state.debug_snapshot()["events"]],
         )
 
@@ -729,8 +768,9 @@ class FakeClient:
     def stream(self, prompt: str, config: dict) -> list[str]:
         return ["[[vess:thoughtful]] First, then second."]
 
-    def classify_mood(self, transcript: str, mood_names: set[str], config: dict) -> str:
-        return "annoyed"
+    def plan_turn(self, transcript, turns, mood_names, catalog, config) -> TurnPlan:
+        mood = "annoyed" if "annoyed" in mood_names else next(iter(mood_names))
+        return TurnPlan(mood, False, None)
 
 
 class RecordingVoice:

@@ -1,10 +1,12 @@
-"""Generation-safe command routing through the existing conversation lifecycle."""
+"""Generation-safe tool routing through the existing conversation lifecycle."""
 
 import threading
+import time
 import unittest
 
 from brain.commands import CommandRegistry
-from brain.llm import ConversationWorker
+from brain.llm import ConversationWorker, TurnPlan
+from brain.memory import append_conversation_turn
 from state import State
 
 
@@ -16,9 +18,9 @@ CONFIG = {
 
 
 class CommandFlowTests(unittest.TestCase):
-    def test_ordinary_conversation_never_calls_command_selector(self) -> None:
+    def test_ordinary_conversation_uses_one_no_tool_plan_then_streams(self) -> None:
         state = State()
-        client = RecordingClient(selection={"name": "set_color", "arguments": {"name": "blue"}})
+        client = RecordingClient(plan=TurnPlan("neutral", False, None))
         voice = DeliveringVoice()
         worker = _worker(state, client, voice)
         voice.delivery_callback = worker.handle_delivery
@@ -27,16 +29,16 @@ class CommandFlowTests(unittest.TestCase):
         worker.submit("why is the sky blue?")
         worker.close()
 
-        self.assertEqual(client.select_requests, [])
+        self.assertEqual([request[0] for request in client.plan_requests], ["why is the sky blue?"])
         self.assertEqual(client.stream_requests, 1)
         self.assertEqual([text for _, text in voice.clauses], ["Normal answer."])
         with state.locked():
             self.assertIsNone(state.color)
 
-    def test_explicit_command_bypasses_selector_and_uses_delivered_turn_lifecycle(self) -> None:
+    def test_explicit_command_bypasses_planner_and_uses_delivered_lifecycle(self) -> None:
         state = State()
         log = RecordingLog()
-        client = RecordingClient(selection={"name": "set_color", "arguments": {"name": "blue"}})
+        client = RecordingClient(plan=TurnPlan("neutral", False, None))
         voice = DeliveringVoice()
         worker = _worker(state, client, voice, log=log)
         voice.delivery_callback = worker.handle_delivery
@@ -47,9 +49,8 @@ class CommandFlowTests(unittest.TestCase):
 
         with state.locked():
             self.assertEqual(state.color, (10, 20, 30))
-        self.assertEqual(client.select_requests, [])
+        self.assertEqual(client.plan_requests, [])
         self.assertEqual(client.stream_requests, 0)
-        self.assertEqual(client.mood_requests, [])
         self.assertEqual([text for _, text in voice.clauses], ["Blue."])
         self.assertEqual(
             [(turn.user, turn.assistant) for turn in state.conversation_turns],
@@ -67,9 +68,9 @@ class CommandFlowTests(unittest.TestCase):
             [event["event"] for event in state.debug_snapshot()["events"]],
         )
 
-    def test_relative_brightness_followup_executes_instead_of_chatting(self) -> None:
+    def test_relative_brightness_command_still_bypasses_planner(self) -> None:
         state = State()
-        client = RecordingClient(selection=None)
+        client = RecordingClient(plan=TurnPlan("neutral", False, None))
         voice = DeliveringVoice()
         worker = _worker(state, client, voice)
         voice.delivery_callback = worker.handle_delivery
@@ -80,42 +81,80 @@ class CommandFlowTests(unittest.TestCase):
 
         with state.locked():
             self.assertEqual(state.brightness, 0.85)
-        self.assertEqual(client.select_requests, [])
+        self.assertEqual(client.plan_requests, [])
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual([text for _, text in voice.clauses], ["Brighter."])
 
-    def test_descriptive_eye_color_uses_validated_hex_selector(self) -> None:
+    def test_contextual_correction_executes_validated_tool_once(self) -> None:
         state = State()
+        append_conversation_turn(
+            state,
+            "I want your iCloud to be torque always.",
+            "Could you clarify what color you meant?",
+            timestamp=time.time(),
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
         client = RecordingClient(
-            selection={"name": "set_color_hex", "arguments": {"hex": "#FF10A8"}}
+            plan=TurnPlan(
+                "neutral",
+                True,
+                {
+                    "name": "set_color_hex",
+                    "arguments": {"hex": "#40E0D0"},
+                },
+            )
         )
         voice = DeliveringVoice()
-        worker = _worker(state, client, voice)
+        log = RecordingLog()
+        worker = _worker(state, client, voice, log=log)
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("make it neon pink")
+        worker.submit("I said turquoise.")
         worker.close()
 
         with state.locked():
-            self.assertEqual(state.color, (255, 16, 168))
-        self.assertEqual(client.select_requests, ["make it neon pink"])
+            self.assertEqual(state.color, (64, 224, 208))
         self.assertEqual(client.stream_requests, 0)
+        self.assertEqual([text for _, text in voice.clauses], ["Hex 40E0D0."])
+        self.assertEqual(len(client.plan_requests), 1)
+        planned_turns = client.plan_requests[0][1]
+        self.assertEqual(planned_turns[-1].assistant, "Could you clarify what color you meant?")
+        self.assertEqual(
+            [
+                event
+                for event in log.events
+                if event[0] == "command_executed"
+            ],
+            [
+                (
+                    "command_executed",
+                    {
+                        "name": "set_color_hex",
+                        "arguments": {"hex": "#40E0D0"},
+                    },
+                )
+            ],
+        )
 
-    def test_invalid_selector_output_reports_failure_without_claiming_a_change(self) -> None:
+    def test_planned_unknown_command_reports_failure_without_chat(self) -> None:
         state = State()
         client = RecordingClient(
-            selection={"name": "set_color", "arguments": {"name": "green"}}
+            plan=TurnPlan(
+                "neutral",
+                True,
+                {"name": "open_app", "arguments": {"name": "browser"}},
+            )
         )
         voice = DeliveringVoice()
         worker = _worker(state, client, voice)
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("turn blue or red")
+        worker.submit("open the browser")
         worker.close()
 
-        self.assertEqual(client.select_requests, ["turn blue or red"])
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual(
             [text for _, text in voice.clauses],
@@ -123,48 +162,56 @@ class CommandFlowTests(unittest.TestCase):
         )
         with state.locked():
             self.assertIsNone(state.color)
-        events = state.debug_snapshot()["events"]
-        self.assertIn("command_selection_rejected", [event["event"] for event in events])
-        self.assertIn("command_not_executed", [event["event"] for event in events])
+        names = [event["event"] for event in state.debug_snapshot()["events"]]
+        self.assertIn("command_selection_rejected", names)
+        self.assertIn("command_not_executed", names)
+        self.assertNotIn("command_executed", names)
 
-    def test_selector_error_falls_through_and_records_debug_failure(self) -> None:
+    def test_planner_error_uses_retry_response_without_chat(self) -> None:
         state = State()
-        client = RecordingClient(selection_error=RuntimeError("selector unavailable"))
+        client = RecordingClient(plan_error=TimeoutError("planner unavailable"))
         voice = DeliveringVoice()
         worker = _worker(state, client, voice)
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("turn blue or red")
+        worker.submit("tell me something")
         worker.close()
 
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual(
             [text for _, text in voice.clauses],
-            ["I couldn't apply that appearance change."],
+            ["Sorry, I lost track of that. Try again?"],
         )
-        events = state.debug_snapshot()["events"]
-        error = next(event for event in events if event["event"] == "command_selection_error")
-        self.assertEqual(error["error"], "selector unavailable")
+        names = [event["event"] for event in state.debug_snapshot()["events"]]
+        self.assertIn("turn_plan_error", names)
+        self.assertNotIn("command_executed", names)
+        with state.locked():
+            self.assertFalse(state.thinking)
 
-    def test_superseded_selection_never_executes_stale_command(self) -> None:
+    def test_superseded_plan_never_executes_stale_command(self) -> None:
         state = State()
-        client = BlockingSelectorClient()
+        client = BlockingPlannerClient()
         voice = DeliveringVoice()
-        worker = _worker(state, client, voice)
+        log = RecordingLog()
+        worker = _worker(state, client, voice, log=log)
         voice.delivery_callback = worker.handle_delivery
         worker.start()
 
-        worker.submit("turn blue or red")
-        self.assertTrue(client.selection_started.wait(timeout=0.5))
+        worker.submit("I said turquoise.")
+        self.assertTrue(client.plan_started.wait(timeout=0.5))
         worker.submit("what time is it?")
-        client.release_selection.set()
+        client.release_plan.set()
         worker.close()
 
         with state.locked():
             self.assertIsNone(state.color)
         self.assertEqual([text for _, text in voice.clauses], ["Fresh answer."])
         self.assertEqual(client.stream_requests, 1)
+        self.assertNotIn(
+            "command_executed",
+            [event_type for event_type, _ in log.events],
+        )
         self.assertIn(
             "stale_response_cancelled",
             [event["event"] for event in state.debug_snapshot()["events"]],
@@ -174,7 +221,7 @@ class CommandFlowTests(unittest.TestCase):
 def _worker(state, client, voice, *, log=None):
     return ConversationWorker(
         CONFIG,
-        {"neutral": {}},
+        {"neutral": {}, "annoyed": {"decay": 400}},
         state,
         log or RecordingLog(),
         client,
@@ -184,50 +231,53 @@ def _worker(state, client, voice, *, log=None):
 
 
 class RecordingClient:
-    def __init__(self, *, selection=None, selection_error=None) -> None:
-        self.selection = selection
-        self.selection_error = selection_error
-        self.select_requests: list[str] = []
+    def __init__(self, *, plan=None, plan_error=None) -> None:
+        self.plan = plan
+        self.plan_error = plan_error
+        self.plan_requests = []
         self.stream_requests = 0
-        self.mood_requests: list[str] = []
 
-    def select_command(self, transcript, catalog, config):
-        self.select_requests.append(transcript)
-        if self.selection_error is not None:
-            raise self.selection_error
-        return self.selection
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        self.plan_requests.append(
+            (transcript, list(turns), set(mood_names), dict(catalog))
+        )
+        if self.plan_error is not None:
+            raise self.plan_error
+        return self.plan
 
     def stream(self, prompt, config):
         self.stream_requests += 1
         yield "Normal answer."
 
-    def classify_mood(self, transcript, mood_names, config):
-        self.mood_requests.append(transcript)
-        return None
 
-
-class BlockingSelectorClient:
+class BlockingPlannerClient:
     def __init__(self) -> None:
-        self.selection_started = threading.Event()
-        self.release_selection = threading.Event()
+        self.plan_started = threading.Event()
+        self.release_plan = threading.Event()
         self.stream_requests = 0
 
-    def select_command(self, transcript, catalog, config):
-        self.selection_started.set()
-        self.release_selection.wait(timeout=1.0)
-        return {"name": "set_color", "arguments": {"name": "blue"}}
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        if transcript == "I said turquoise.":
+            self.plan_started.set()
+            self.release_plan.wait(timeout=1.0)
+            return TurnPlan(
+                "neutral",
+                True,
+                {
+                    "name": "set_color_hex",
+                    "arguments": {"hex": "#40E0D0"},
+                },
+            )
+        return TurnPlan("neutral", False, None)
 
     def stream(self, prompt, config):
         self.stream_requests += 1
         yield "Fresh answer."
 
-    def classify_mood(self, transcript, mood_names, config):
-        return None
-
 
 class DeliveringVoice:
     def __init__(self) -> None:
-        self.clauses: list[tuple[int, str]] = []
+        self.clauses = []
         self.delivery_callback = None
 
     def begin_generation(self, generation_id: int) -> None:
@@ -259,7 +309,7 @@ class DeliveringVoice:
 
 class RecordingLog:
     def __init__(self) -> None:
-        self.events: list[tuple[str, dict[str, object]]] = []
+        self.events = []
 
     def append(self, event_type: str, payload: dict[str, object]) -> None:
         self.events.append((event_type, payload))

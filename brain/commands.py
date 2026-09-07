@@ -8,10 +8,6 @@ from typing import Any
 
 _CONTROL_VERBS = {"change", "get", "make", "reset", "set", "turn"}
 _POLITE_AUXILIARIES = {"can", "could", "will", "would"}
-_DESCRIPTIVE_COLOR_WORDS = {
-    "cyan", "gold", "golden", "lavender", "lime", "magenta", "navy",
-    "pink", "teal", "turquoise", "violet", "yellow",
-}
 _PUPIL_SCALES = {"small": 0.65, "normal": 1.0, "large": 1.35}
 _BRIGHTNESS_STEP = 0.15
 _BRIGHTNESS_MIN = 0.25
@@ -138,22 +134,6 @@ class CommandRegistry:
             if {"normal", "default", "reset"}.intersection(tail):
                 return CommandCall("set_pupil_size", {"size": "normal"})
         return None
-
-    def is_candidate(self, text: str) -> bool:
-        """Cheaply reject ordinary conversation before any command-model call."""
-        if self.match_explicit(text) is not None:
-            return True
-        tokens = _tokens(text)
-        verb_index = _command_verb_index(tokens)
-        if verb_index is None:
-            return False
-        tail = tokens[verb_index + 1 :]
-        if any(token in self._colors for token in tail):
-            return True
-        return bool(
-            {"color", "colour", "eye", "eyes"}.intersection(tail)
-            or _DESCRIPTIVE_COLOR_WORDS.intersection(tail)
-        )
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""

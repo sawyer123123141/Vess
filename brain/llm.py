@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from urllib import request as url_request
 
+from brain.commands import CommandCall
 from brain.delivery import DeliveryLedger
 from brain.memory import FactCandidate, append_conversation_turn, recent_conversation_turns
 from performance import PerformanceCue, cue_for_label
@@ -30,6 +31,8 @@ _IDENTITY_PROMPT = (
     "fabricated human experiences are not. Use contractions and direct, specific phrasing. "
     "For factual questions, state the accurate cause or mechanism first; use imagery only "
     "when it clarifies the explanation. "
+    "Never claim you changed state or used a tool unless a verified result for that tool "
+    "is included in the current request context. "
     "Respond only in English. Never mix writing systems in one reply. "
     "Do not add empty enthusiasm, canned acknowledgements, repeated restatements, or an "
     "automatic closing question. Avoid stock lines such as 'Absolutely!', 'Ready for more "
@@ -50,6 +53,7 @@ _INTERRUPTED_HISTORY_WARNING = (
 )
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
 _COMMAND_FAILURE = "I couldn't apply that appearance change."
+_PLAN_FAILURE = "Sorry, I lost track of that. Try again?"
 
 
 @dataclass(frozen=True)
@@ -394,69 +398,6 @@ class OllamaClient:
             return None
         return _decode_turn_plan(decoded, mood_names)
 
-    def classify_mood(
-        self,
-        transcript: str,
-        mood_names: set[str],
-        config: dict[str, Any],
-    ) -> str | None:
-        """Return only a configured mood name from a local classification call."""
-        names = ", ".join(sorted(mood_names))
-        prompt = (
-            "Choose the one best mood label for this user utterance. "
-            f"Reply with exactly one of: {names}.\n"
-            f"Utterance: {transcript}"
-        )
-        response = self._open(self._payload(prompt, config, stream=False))
-        try:
-            body = json.loads(response.read())
-        finally:
-            response.close()
-        if "error" in body:
-            raise RuntimeError(str(body["error"]))
-        candidate = str(body.get("response", "")).strip().lower()
-        return candidate if candidate in mood_names else None
-
-    def select_command(
-        self,
-        transcript: str,
-        catalog: dict[str, object],
-        config: dict[str, Any],
-    ) -> dict[str, object] | None:
-        """Ask the local model to select, but never authorize, a registry command."""
-        catalog_json = json.dumps(catalog, sort_keys=True)
-        prompt = (
-            "Select a command only when the user is instructing Vess itself to perform "
-            "one of the available actions. Otherwise return JSON null. Return JSON only: "
-            "either one object with exactly the fields name and arguments, or null. Do not "
-            "invent commands, argument fields, shell text, paths, or code. Use listed enum "
-            "values exactly. For set_color_hex only, translate a descriptive eye color into "
-            "a matching valid six-digit RGB hex value beginning with #. For example, use "
-            '{"name":"set_color_hex","arguments":{"hex":"#FF69B4"}} for neon pink. '
-            "Never use a command name as a JSON key.\n"
-            f"Available command catalog: {catalog_json}\n"
-            f"User utterance: {transcript}"
-        )
-        payload = self._payload(prompt, config, stream=False)
-        payload["format"] = "json"
-        payload["options"]["temperature"] = 0.0
-        response = self._open(payload)
-        try:
-            body = json.loads(response.read())
-        finally:
-            response.close()
-        if "error" in body:
-            raise RuntimeError(str(body["error"]))
-        try:
-            decoded = json.loads(str(body.get("response", "")))
-        except (json.JSONDecodeError, TypeError):
-            return None
-        if isinstance(decoded, dict) and len(decoded) == 1:
-            command_name, arguments = next(iter(decoded.items()))
-            if command_name in catalog and isinstance(arguments, dict):
-                decoded = {"name": command_name, "arguments": arguments}
-        return decoded if isinstance(decoded, dict) else None
-
     def extract_facts(
         self,
         transcript: str,
@@ -720,21 +661,57 @@ class ConversationWorker:
             generation_id=generation_id,
         )
         try:
-            if self._try_command(generation_id, user_request, llm_started_at):
+            if self._try_explicit_command(
+                generation_id,
+                user_request,
+                llm_started_at,
+            ):
                 return
 
-            try:
-                self._update_mood(user_request, generation_id=generation_id)
-            except Exception as error:
-                self._state.record_debug(
-                    "mood_classification_error",
-                    generation_id=generation_id,
-                    error=str(error),
-                )
+            plan = self._plan_turn(generation_id, user_request)
             if not self._is_latest(generation_id):
                 self._state.record_debug(
                     "stale_response_cancelled",
                     generation_id=generation_id,
+                )
+                return
+            if plan is None:
+                self._deliver_local_response(
+                    generation_id,
+                    _PLAN_FAILURE,
+                    llm_started_at,
+                )
+                return
+
+            self._apply_planned_mood(plan.mood, generation_id)
+            if plan.tool_intent:
+                registry = self._command_registry
+                call = (
+                    registry.validate(plan.tool_call)
+                    if registry is not None
+                    else None
+                )
+                if call is None:
+                    self._state.record_debug(
+                        "command_selection_rejected",
+                        generation_id=generation_id,
+                    )
+                    self._finish_nonexecuted_command(
+                        generation_id,
+                        user_request,
+                        llm_started_at,
+                        reason="plan_rejected",
+                    )
+                    return
+                self._state.record_debug(
+                    "command_selected",
+                    generation_id=generation_id,
+                    name=call.name,
+                )
+                self._execute_command(
+                    generation_id,
+                    call,
+                    llm_started_at,
                 )
                 return
 
@@ -814,7 +791,69 @@ class ConversationWorker:
             with self._state.locked():
                 self._state.thinking = False
 
-    def _try_command(
+    def _plan_turn(
+        self,
+        generation_id: int,
+        user_request: str,
+    ) -> TurnPlan | None:
+        started_at = time.perf_counter()
+        self._state.record_debug(
+            "turn_plan_started",
+            generation_id=generation_id,
+            request=user_request,
+        )
+        try:
+            max_age_seconds, max_turns = _memory_limits(self._config)
+            turns = recent_conversation_turns(
+                self._state,
+                max_age_seconds=max_age_seconds,
+                max_turns=max_turns,
+            )
+            registry = self._command_registry
+            catalog = registry.catalog() if registry is not None else {}
+            plan = self._client.plan_turn(
+                user_request,
+                turns,
+                set(self._moods),
+                catalog,
+                self._config,
+            )
+        except Exception as error:
+            duration_ms = round(
+                (time.perf_counter() - started_at) * 1000.0,
+                1,
+            )
+            self._state.update_debug(turn_plan_ms=duration_ms)
+            self._state.record_debug(
+                "turn_plan_error",
+                generation_id=generation_id,
+                duration_ms=duration_ms,
+                error=str(error),
+            )
+            return None
+
+        duration_ms = round((time.perf_counter() - started_at) * 1000.0, 1)
+        self._state.update_debug(turn_plan_ms=duration_ms)
+        if not isinstance(plan, TurnPlan):
+            self._state.record_debug(
+                "turn_plan_rejected",
+                generation_id=generation_id,
+                duration_ms=duration_ms,
+            )
+            return None
+
+        payload: dict[str, object] = {
+            "generation_id": generation_id,
+            "duration_ms": duration_ms,
+            "mood": plan.mood,
+            "tool_intent": plan.tool_intent,
+        }
+        if plan.tool_call is not None:
+            payload["tool_name"] = plan.tool_call["name"]
+        self._state.record_debug("turn_plan_completed", **payload)
+        return plan
+
+    def _try_explicit_command(
         self,
         generation_id: int,
         user_request: str,
@@ -825,61 +864,25 @@ class ConversationWorker:
             return False
         matcher = getattr(registry, "match_explicit", None)
         call = matcher(user_request) if callable(matcher) else None
-        if call is not None:
-            self._state.record_debug(
-                "command_matched",
-                request=user_request,
-                generation_id=generation_id,
-                name=call.name,
-            )
-        else:
-            if not registry.is_candidate(user_request):
-                return False
-            self._state.record_debug(
-                "command_selection_started",
-                request=user_request,
-                generation_id=generation_id,
-            )
-            try:
-                selection = self._client.select_command(
-                    user_request,
-                    registry.catalog(),
-                    self._config,
-                )
-            except Exception as error:
-                self._state.record_debug(
-                    "command_selection_error",
-                    generation_id=generation_id,
-                    error=str(error),
-                )
-                return self._finish_nonexecuted_command(
-                    generation_id,
-                    user_request,
-                    llm_started_at,
-                    reason="selection_error",
-                )
+        if call is None:
+            return False
+        self._state.record_debug(
+            "command_matched",
+            request=user_request,
+            generation_id=generation_id,
+            name=call.name,
+        )
+        return self._execute_command(generation_id, call, llm_started_at)
 
-            if not self._is_latest(generation_id):
-                self._state.record_debug(
-                    "stale_response_cancelled",
-                    generation_id=generation_id,
-                )
-                return True
-
-            call = registry.validate(selection)
-            if call is None:
-                if selection is not None:
-                    self._state.record_debug(
-                        "command_selection_rejected",
-                        generation_id=generation_id,
-                    )
-                return self._finish_nonexecuted_command(
-                    generation_id,
-                    user_request,
-                    llm_started_at,
-                    reason="selection_rejected",
-                )
-
+    def _execute_command(
+        self,
+        generation_id: int,
+        call: CommandCall,
+        llm_started_at: float,
+    ) -> bool:
+        registry = self._command_registry
+        if registry is None:
+            return False
         try:
             with self._request_lock:
                 if generation_id != self._latest_generation:
@@ -915,26 +918,11 @@ class ConversationWorker:
             generation_id=generation_id,
             **result.event_payload,
         )
-        with self._state.locked():
-            self._state.thinking = False
-        self._record_first_clause_ready(
+        self._deliver_local_response(
             generation_id,
             result.spoken_response,
-            "neutral",
             llm_started_at,
         )
-        self._delivery.generated(generation_id, result.spoken_response)
-        if self._performances is None:
-            self._voice.enqueue(result.spoken_response, generation_id=generation_id)
-        else:
-            self._voice.enqueue(
-                result.spoken_response,
-                generation_id=generation_id,
-                performance=PerformanceCue(),
-            )
-        self._delivery.llm_finished(generation_id)
-        self._voice.finish_generation(generation_id)
-        self._state.record_debug("llm_complete", generation_id=generation_id)
         return True
 
     def _finish_nonexecuted_command(
@@ -958,27 +946,39 @@ class ConversationWorker:
             generation_id=generation_id,
             **payload,
         )
+        self._deliver_local_response(
+            generation_id,
+            _COMMAND_FAILURE,
+            llm_started_at,
+        )
+        return True
+
+    def _deliver_local_response(
+        self,
+        generation_id: int,
+        text: str,
+        llm_started_at: float,
+    ) -> None:
         with self._state.locked():
             self._state.thinking = False
         self._record_first_clause_ready(
             generation_id,
-            _COMMAND_FAILURE,
+            text,
             "neutral",
             llm_started_at,
         )
-        self._delivery.generated(generation_id, _COMMAND_FAILURE)
+        self._delivery.generated(generation_id, text)
         if self._performances is None:
-            self._voice.enqueue(_COMMAND_FAILURE, generation_id=generation_id)
+            self._voice.enqueue(text, generation_id=generation_id)
         else:
             self._voice.enqueue(
-                _COMMAND_FAILURE,
+                text,
                 generation_id=generation_id,
                 performance=PerformanceCue(),
             )
         self._delivery.llm_finished(generation_id)
         self._voice.finish_generation(generation_id)
         self._state.record_debug("llm_complete", generation_id=generation_id)
-        return True
 
     def _record_first_clause_ready(
         self,
@@ -1155,11 +1155,10 @@ class ConversationWorker:
         with self._request_lock:
             return generation_id == self._latest_generation
 
-    def _update_mood(self, transcript: str, *, generation_id: int | None = None) -> None:
-        mood = self._client.classify_mood(transcript, set(self._moods), self._config)
-        if mood is None or mood not in self._moods:
+    def _apply_planned_mood(self, mood: str, generation_id: int) -> None:
+        if mood not in self._moods:
             return
-        if generation_id is not None and not self._is_latest(generation_id):
+        if not self._is_latest(generation_id):
             self._state.record_debug(
                 "mood_skipped_stale_request",
                 generation_id=generation_id,

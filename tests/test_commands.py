@@ -61,19 +61,6 @@ class CommandRegistryTests(unittest.TestCase):
             },
         )
 
-    def test_candidate_gate_requires_control_language_and_registered_value(self) -> None:
-        self.assertTrue(self.registry.is_candidate("turn blue"))
-        self.assertTrue(self.registry.is_candidate("Could you make yourself red?"))
-        self.assertTrue(self.registry.is_candidate("please change your color to blue"))
-        self.assertTrue(self.registry.is_candidate("change your eye color to neon pink"))
-        self.assertTrue(self.registry.is_candidate("make it neon pink"))
-        self.assertTrue(self.registry.is_candidate("I want your eye color to be pink"))
-        self.assertFalse(self.registry.is_candidate("why is the sky blue?"))
-        self.assertFalse(self.registry.is_candidate("why does the sky turn blue?"))
-        self.assertFalse(self.registry.is_candidate("Can you explain why lights turn red?"))
-        self.assertFalse(self.registry.is_candidate("blue is my favorite color"))
-        self.assertFalse(self.registry.is_candidate("turn green"))
-
     def test_explicit_appearance_commands_are_matched_without_a_model(self) -> None:
         cases = {
             "change your eye color to red": CommandCall(
