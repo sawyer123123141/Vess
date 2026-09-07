@@ -206,10 +206,22 @@ benchmark runner. An audition mode will:
    mood/performance profile;
 3. write one WAV per phrase/profile plus a JSON manifest containing code SHA,
    definition hashes, text, resolved style, event tag, synthesis time, sample
-   count, duration, and realtime factor;
+   count, duration, realtime factor, generation seed, and generation order;
 4. use a new artifact directory and never overwrite prior evidence;
 5. label output as subjective audition evidence, separate from the accepted
    hardware baseline.
+
+The audition performs one unscored neutral warm-up before comparison audio. For
+each registered phrase and take, every profile uses the same recorded random
+seed. Profile order is balanced with a recorded deterministic shuffle so one
+style is not consistently favored by warmer caches or run position. Runtime
+conversation remains naturally stochastic; seed control exists only in the
+developer audition path.
+
+WAV filenames use opaque sample IDs. A separate answer-key JSON maps sample IDs
+to resolved styles after listening, so the owner can compare clips without the
+filename revealing the intended emotion. The machine-readable results retain
+the same sample ID and complete parameters.
 
 The owner will compare the pack blind where practical and mark each profile
 “too weak,” “usable,” or “too theatrical.” Profiles are adjusted individually.
@@ -222,9 +234,12 @@ fit remain owner listening judgments.
 
 ## Failure behavior
 
-- Missing or malformed voice definitions fall back to the neutral style.
+- Missing or malformed individual voice fields use their neutral value before
+  any valid mood or performance values are combined.
 - Non-finite and out-of-range values are replaced or clamped before queueing.
-- Unknown expression/event metadata never reaches speech or the face.
+- An unknown expression degrades to neutral face and voice delivery. An unknown
+  or disallowed event is discarded without erasing an otherwise valid facial
+  expression.
 - Unsupported engines ignore the style explicitly and retain existing audio.
 - A synthesis error records the resolved style and existing generation identity
   without changing cleanup behavior.
