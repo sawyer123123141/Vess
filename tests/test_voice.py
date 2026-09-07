@@ -10,6 +10,7 @@ from output.voice import VoiceOutput
 from performance import PerformanceCue
 from state import State
 from tests.tts_fakes import FakeTTSEngine
+from voice_style import VocalStyle, VoiceStyleResolver
 
 
 CONFIG = {
@@ -21,6 +22,69 @@ CONFIG = {
 
 
 class VoiceOutputTests(unittest.TestCase):
+    def test_enqueue_snapshots_mood_style_before_worker_synthesis(self) -> None:
+        class StyleEngine:
+            def __init__(self) -> None:
+                self.styles: list[VocalStyle | None] = []
+
+            def synthesize(
+                self,
+                text: str,
+                performance: PerformanceCue,
+                *,
+                style: VocalStyle | None = None,
+            ) -> SynthesisResult:
+                self.styles.append(style)
+                return SynthesisResult(np.ones(1, dtype=np.float32), 24_000)
+
+        moods = {
+            "neutral": {"voice": {}},
+            "sad": {"voice": {
+                "temperature": 0.6,
+                "top_p": 0.85,
+                "top_k": 450,
+                "repetition_penalty": 1.25,
+            }},
+            "happy": {"voice": {
+                "temperature": 1.0,
+                "top_p": 0.98,
+                "top_k": 1000,
+                "repetition_penalty": 1.15,
+            }},
+        }
+        performances = {
+            "neutral": {"voice": {}},
+            "sympathetic": {"voice": {
+                "temperature_delta": -0.16,
+                "top_p_delta": -0.08,
+                "top_k_delta": -450,
+                "repetition_penalty_delta": 0.04,
+            }},
+        }
+        engine = StyleEngine()
+        state = State(mood="sad")
+        voice = VoiceOutput(
+            CONFIG,
+            state,
+            RecordingLog(),
+            engine=engine,
+            style_resolver=VoiceStyleResolver(moods, performances),
+            play=lambda audio, sample_rate: None,
+        )
+
+        voice.begin_generation(1)
+        voice.enqueue(
+            "I hear you.",
+            generation_id=1,
+            performance=PerformanceCue("sympathetic", 0.5),
+        )
+        with state.locked():
+            state.mood = "happy"
+        voice.start()
+        voice.close()
+
+        self.assertEqual(engine.styles, [VocalStyle(0.52, 0.81, 225, 1.27)])
+
     def test_voice_plays_in_order_and_clears_speaking(self) -> None:
         played: list[int] = []
         state = State()

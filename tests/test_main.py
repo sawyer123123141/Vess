@@ -187,10 +187,12 @@ class FakeVoice:
         player=None,
         on_delivery=None,
         on_synthesis_timing=None,
+        style_resolver=None,
     ) -> None:
         self.player = player
         self.on_delivery = on_delivery
         self.on_synthesis_timing = on_synthesis_timing
+        self.style_resolver = style_resolver
 
     def close(self) -> None:
         if self.close_events is not None:

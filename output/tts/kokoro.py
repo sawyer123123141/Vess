@@ -8,6 +8,7 @@ import numpy as np
 
 from output.tts.base import SynthesisResult
 from performance import PerformanceCue
+from voice_style import VocalStyle
 
 
 class KokoroEngine:
@@ -30,6 +31,8 @@ class KokoroEngine:
         self,
         text: str,
         performance: PerformanceCue,
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         parts: list[np.ndarray] = []
         for result in self._get_pipeline()(text, voice=self._voice):

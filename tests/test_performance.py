@@ -96,6 +96,29 @@ class PerformanceTests(unittest.TestCase):
             {"l_x": 0.0, "l_y": 0.0, "r_x": 0.0, "r_y": 0.0, "reaction": 0.0},
         )
 
+    def test_voice_deltas_and_events_are_normalized_at_load_boundary(self) -> None:
+        definitions = load_performance_definitions({
+            "neutral": {},
+            "sympathetic": {
+                "voice": {
+                    "temperature_delta": float("nan"),
+                    "top_p_delta": -0.08,
+                    "top_k_delta": "-450",
+                    "repetition_penalty_delta": True,
+                    "events": [" SIGH ", "sigh", "not-real", 3],
+                    "ignored": 9,
+                }
+            },
+        })
+
+        self.assertEqual(definitions["sympathetic"]["voice"], {
+            "temperature_delta": 0.0,
+            "top_p_delta": -0.08,
+            "top_k_delta": -450.0,
+            "repetition_penalty_delta": 0.0,
+            "events": ("sigh",),
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

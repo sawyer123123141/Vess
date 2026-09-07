@@ -19,6 +19,7 @@ from output.audio_player import (
 )
 from output.tts.base import SynthesisCancelled, SynthesisResult, TTSEngine
 from performance import PerformanceCue
+from voice_style import NEUTRAL_VOCAL_STYLE, VocalStyle, VoiceStyleResolver
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class VoiceOutput:
         player: AudioPlayer | None = None,
         on_delivery: Callable[[str, dict[str, object]], None] | None = None,
         on_synthesis_timing: Callable[[dict[str, object]], None] | None = None,
+        style_resolver: VoiceStyleResolver | None = None,
     ) -> None:
         self._config = config
         self._state = state
@@ -57,6 +59,7 @@ class VoiceOutput:
             self._player = SoundDeviceAudioPlayer()
         self._on_delivery = on_delivery
         self._on_synthesis_timing = on_synthesis_timing
+        self._style_resolver = style_resolver or VoiceStyleResolver({}, {})
 
         self._queue: queue.Queue[
             tuple[
@@ -64,6 +67,7 @@ class VoiceOutput:
                 str | None,
                 int | None,
                 PerformanceCue,
+                VocalStyle,
                 float | None,
             ]
             | None
@@ -130,12 +134,17 @@ class VoiceOutput:
     ) -> None:
         """Queue text and its transient performance cue for synthesis."""
         queued_at = time.perf_counter()
+        cue = performance or PerformanceCue()
+        with self._state.locked():
+            mood = self._state.mood
+        style = self._style_resolver.resolve(mood, cue)
         self._queue.put(
             (
                 "speak",
                 text,
                 generation_id,
-                performance or PerformanceCue(),
+                cue,
+                style,
                 queued_at,
             )
         )
@@ -144,19 +153,30 @@ class VoiceOutput:
     def prepare_acknowledgement(self, text: str = "Yeah?") -> None:
         """Cache a short acknowledgement in the synthesis worker."""
         self._acknowledgement = text
-        self._queue.put(("prepare", text, None, PerformanceCue(), None))
+        self._queue.put(
+            ("prepare", text, None, PerformanceCue(), NEUTRAL_VOCAL_STYLE, None)
+        )
         self._state.update_debug(tts_queue=self._queue.qsize())
 
     def enqueue_acknowledgement(self, generation_id: int | None = None) -> None:
         """Queue the prepared acknowledgement if it is still current."""
         self._queue.put(
-            ("acknowledgement", None, generation_id, PerformanceCue(), None)
+            (
+                "acknowledgement",
+                None,
+                generation_id,
+                PerformanceCue(),
+                NEUTRAL_VOCAL_STYLE,
+                None,
+            )
         )
         self._state.update_debug(tts_queue=self._queue.qsize())
 
     def finish_generation(self, generation_id: int) -> None:
         """Queue an ordered marker that fires after all preceding speech drains."""
-        self._queue.put(("finish", None, generation_id, PerformanceCue(), None))
+        self._queue.put(
+            ("finish", None, generation_id, PerformanceCue(), NEUTRAL_VOCAL_STYLE, None)
+        )
         self._state.update_debug(tts_queue=self._queue.qsize())
 
     def pause_for_interruption(self) -> PlaybackReceipt | None:
@@ -247,7 +267,7 @@ class VoiceOutput:
             item = self._queue.get()
             if item is None:
                 return
-            kind, text, generation_id, performance, queued_at = item
+            kind, text, generation_id, performance, style, queued_at = item
             self._state.update_debug(tts_queue=self._queue.qsize())
             if kind != "prepare" and self._is_stale(generation_id):
                 self._record_stale_skip(generation_id, stage="queued")
@@ -263,6 +283,7 @@ class VoiceOutput:
                     text or "",
                     generation_id=generation_id,
                     performance=performance,
+                    style=style,
                     queued_at=queued_at,
                 )
 
@@ -317,7 +338,11 @@ class VoiceOutput:
 
     def _prepare(self, text: str) -> None:
         try:
-            result = self._synthesize_text(text, PerformanceCue())
+            result = self._synthesize_text(
+                text,
+                PerformanceCue(),
+                style=NEUTRAL_VOCAL_STYLE,
+            )
             self._acknowledgement_audio = result.audio
             self._acknowledgement_sample_rate = result.sample_rate
             self._state.record_debug("tts_prepared", text=text)
@@ -362,6 +387,7 @@ class VoiceOutput:
         text: str,
         generation_id: int | None = None,
         performance: PerformanceCue | None = None,
+        style: VocalStyle = NEUTRAL_VOCAL_STYLE,
         *,
         queued_at: float | None = None,
     ) -> None:
@@ -369,7 +395,13 @@ class VoiceOutput:
             return
 
         cue = performance or PerformanceCue()
-        self._state.record_debug("tts_started", text=text)
+        style_payload = {
+            "temperature": style.temperature,
+            "top_p": style.top_p,
+            "top_k": style.top_k,
+            "repetition_penalty": style.repetition_penalty,
+        }
+        self._state.record_debug("tts_started", text=text, **style_payload)
         synthesis_started = time.perf_counter()
         worker_wait_ms = None
         if queued_at is not None:
@@ -379,6 +411,7 @@ class VoiceOutput:
                 text,
                 cue,
                 should_cancel=lambda: self._is_stale(generation_id),
+                style=style,
             )
         except SynthesisCancelled:
             self._ready_slots.release()
@@ -387,7 +420,12 @@ class VoiceOutput:
         except Exception as error:
             self._ready_slots.release()
             self._event_log.append("voice_error", {"error": str(error), "text": text})
-            self._state.record_debug("tts_error", error=str(error), text=text)
+            self._state.record_debug(
+                "tts_error",
+                error=str(error),
+                text=text,
+                **style_payload,
+            )
             return
 
         synthesis_finished = time.perf_counter()
@@ -726,6 +764,7 @@ class VoiceOutput:
         performance: PerformanceCue,
         *,
         should_cancel: Callable[[], bool] | None = None,
+        style: VocalStyle = NEUTRAL_VOCAL_STYLE,
     ) -> SynthesisResult:
         if self._engine is None and self._legacy_synthesize is None:
             from output.tts.factory import create_tts_engine
@@ -735,8 +774,13 @@ class VoiceOutput:
         if self._engine is not None:
             cancellable = getattr(self._engine, "synthesize_cancellable", None)
             if should_cancel is not None and callable(cancellable):
-                return cancellable(text, performance, should_cancel)
-            return self._engine.synthesize(text, performance)
+                return cancellable(
+                    text,
+                    performance,
+                    should_cancel,
+                    style=style,
+                )
+            return self._engine.synthesize(text, performance, style=style)
 
         audio = np.asarray(self._legacy_synthesize(text), dtype=np.float32).reshape(-1)
         sample_rate = int(self._config.get("voice", {}).get("sample_rate", 24_000))

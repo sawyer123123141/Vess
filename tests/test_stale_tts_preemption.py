@@ -14,6 +14,7 @@ from output.tts.base import SynthesisResult
 from output.voice import VoiceOutput
 from performance import PerformanceCue
 from state import State
+from voice_style import VocalStyle
 
 
 class RecordingLog:
@@ -36,6 +37,8 @@ class CooperativeFakeEngine:
         self,
         text: str,
         performance: PerformanceCue,
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         if text == "old":
             self.old_started.set()
@@ -49,6 +52,8 @@ class CooperativeFakeEngine:
         text: str,
         performance: PerformanceCue,
         should_cancel,
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         if text == "old":
             self.old_started.set()
@@ -93,7 +98,7 @@ class FakeChatterboxModel:
         self.sr = 24_000
         self.t3 = SimpleNamespace(tfmr=FakeTransformer())
 
-    def generate(self, text: str):
+    def generate(self, text: str, **kwargs: object):
         for _ in range(10):
             self.t3.tfmr.step()
             time.sleep(0.001)

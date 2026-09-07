@@ -8,6 +8,15 @@ from unittest.mock import patch
 import numpy as np
 
 from performance import PerformanceCue
+from voice_style import VocalStyle
+
+
+DEFAULT_GENERATION = {
+    "temperature": 0.8,
+    "top_p": 0.95,
+    "top_k": 1000,
+    "repetition_penalty": 1.2,
+}
 
 
 class FakeTensor:
@@ -84,7 +93,10 @@ class ChatterboxTurboEngineTests(unittest.TestCase):
         self.assertEqual(FakeTurboTTS.loads, ["cuda"])
         self.assertEqual(
             FakeTurboTTS.model.calls,
-            [("first", {}), ("second [chuckle]", {})],
+            [
+                ("first", DEFAULT_GENERATION),
+                ("second [chuckle]", DEFAULT_GENERATION),
+            ],
         )
         self.assertEqual(first.sample_rate, 24_000)
         self.assertEqual(second.sample_rate, 24_000)
@@ -109,7 +121,7 @@ class ChatterboxTurboEngineTests(unittest.TestCase):
         self.assertEqual(FakeTurboTTS.model.conditioning_calls, ["voice.wav"])
         self.assertEqual(
             FakeTurboTTS.model.calls,
-            [("hello", {}), ("again", {})],
+            [("hello", DEFAULT_GENERATION), ("again", DEFAULT_GENERATION)],
         )
 
     def test_output_is_flat_float32_and_uses_model_sample_rate(self) -> None:
@@ -129,6 +141,27 @@ class ChatterboxTurboEngineTests(unittest.TestCase):
         )
         self.assertEqual(result.sample_rate, 24_000)
 
+    def test_style_maps_to_supported_turbo_generation_arguments(self) -> None:
+        with patch.dict(sys.modules, fake_chatterbox_modules()):
+            from output.tts.chatterbox_turbo import ChatterboxTurboEngine
+
+            style = VocalStyle(1.0, 0.98, 900, 1.1)
+            ChatterboxTurboEngine({"voice": {}}).synthesize(
+                "hello",
+                PerformanceCue(),
+                style=style,
+            )
+
+        self.assertEqual(
+            FakeTurboTTS.model.calls,
+            [("hello", {
+                "temperature": 1.0,
+                "top_p": 0.98,
+                "top_k": 900,
+                "repetition_penalty": 1.1,
+            })],
+        )
+
     def test_nonapproved_performance_does_not_rewrite_text(self) -> None:
         with patch.dict(sys.modules, fake_chatterbox_modules()):
             from output.tts.chatterbox_turbo import ChatterboxTurboEngine
@@ -136,7 +169,10 @@ class ChatterboxTurboEngineTests(unittest.TestCase):
             engine = ChatterboxTurboEngine({"voice": {}})
             engine.synthesize("Do not rewrite me.", PerformanceCue("emphatic", 0.7))
 
-        self.assertEqual(FakeTurboTTS.model.calls, [("Do not rewrite me.", {})])
+        self.assertEqual(
+            FakeTurboTTS.model.calls,
+            [("Do not rewrite me.", DEFAULT_GENERATION)],
+        )
 
     def test_missing_dependency_raises_clear_engine_error(self) -> None:
         from output.tts.chatterbox_turbo import ChatterboxTurboEngine

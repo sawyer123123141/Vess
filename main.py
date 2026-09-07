@@ -32,6 +32,7 @@ from perception.detector import Detector, run_detection_loop
 from perception.interruption import InterruptionDetector
 from performance import load_performance_definitions
 from state import State
+from voice_style import VoiceStyleResolver
 
 ROOT = Path(__file__).resolve().parent
 FRAME_TIME = 1.0 / 30.0
@@ -224,6 +225,7 @@ def _build_voice_runtime(
         player=player,
         on_delivery=on_delivery,
         on_synthesis_timing=on_synthesis_timing,
+        style_resolver=VoiceStyleResolver(moods, performances),
     )
     conversation_kwargs: dict[str, Any] = {"performances": performances}
     if durable_memory is not None:

@@ -5,6 +5,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+TURBO_EVENT_NAMES = frozenset({
+    "clear throat",
+    "sigh",
+    "shush",
+    "cough",
+    "groan",
+    "sniff",
+    "gasp",
+    "chuckle",
+    "laugh",
+})
+
+
 @dataclass(frozen=True)
 class PerformanceCue:
     expression: str = "neutral"
@@ -52,6 +65,13 @@ _MOVEMENT_DEFAULTS = {
     "speaking_break_scale": 1.0,
 }
 
+_VOICE_DELTA_KEYS = (
+    "temperature_delta",
+    "top_p_delta",
+    "top_k_delta",
+    "repetition_penalty_delta",
+)
+
 
 def _clamp(value: float, low: float, high: float) -> float:
     return min(max(value, low), high)
@@ -59,6 +79,8 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 def _number(value: object, default: float) -> float:
     """Return a finite numeric config value or its safe default."""
+    if isinstance(value, bool):
+        return default
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -114,11 +136,29 @@ def load_performance_definitions(
             for key, (low, high) in _MOVEMENT_LIMITS.items()
         }
 
+        voice_value = entry.get("voice", {})
+        voice_raw = voice_value if isinstance(voice_value, dict) else {}
+        events_value = voice_raw.get("events", ())
+        events: list[str] = []
+        if isinstance(events_value, (list, tuple)):
+            for raw_event in events_value:
+                if not isinstance(raw_event, str):
+                    continue
+                event = " ".join(raw_event.strip().lower().split())
+                if event in TURBO_EVENT_NAMES and event not in events:
+                    events.append(event)
+        voice = {
+            key: _number(voice_raw.get(key, 0.0), 0.0)
+            for key in _VOICE_DELTA_KEYS
+        }
+        voice["events"] = tuple(events)
+
         cleaned[name] = {
             "intensity": intensity,
             "shape": shape,
             "eye_motion": eye_motion,
             "movement": movement,
+            "voice": voice,
         }
 
     return cleaned

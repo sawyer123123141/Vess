@@ -9,6 +9,7 @@ import numpy as np
 
 from output.tts.base import SynthesisCancelled, SynthesisResult
 from performance import PerformanceCue
+from voice_style import NEUTRAL_VOCAL_STYLE, VocalStyle
 
 
 _PLAYFUL_CHUCKLE_MIN_INTENSITY = 0.60
@@ -42,16 +43,21 @@ class ChatterboxTurboEngine:
         self,
         text: str,
         performance: PerformanceCue,
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         model = self._get_model()
         prepared = self._prepare_text(text, performance)
-        return self._result(model, model.generate(prepared))
+        resolved = style or NEUTRAL_VOCAL_STYLE
+        return self._result(model, model.generate(prepared, **resolved.generate_kwargs()))
 
     def synthesize_cancellable(
         self,
         text: str,
         performance: PerformanceCue,
         should_cancel: Callable[[], bool],
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         """Abort obsolete Turbo work at safe Python boundaries inside generation."""
         self._raise_if_cancelled(should_cancel)
@@ -88,7 +94,8 @@ class ChatterboxTurboEngine:
 
         try:
             prepared = self._prepare_text(text, performance)
-            waveform = model.generate(prepared)
+            resolved = style or NEUTRAL_VOCAL_STYLE
+            waveform = model.generate(prepared, **resolved.generate_kwargs())
             self._raise_if_cancelled(should_cancel)
         finally:
             if hook_handle is not None:

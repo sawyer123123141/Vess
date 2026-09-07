@@ -8,6 +8,7 @@ from typing import Protocol
 import numpy as np
 
 from performance import PerformanceCue
+from voice_style import VocalStyle
 
 
 class SynthesisCancelled(RuntimeError):
@@ -39,6 +40,8 @@ class TTSEngine(Protocol):
         self,
         text: str,
         performance: PerformanceCue,
+        *,
+        style: VocalStyle | None = None,
     ) -> SynthesisResult:
         """Synthesize one clause using the supplied transient performance cue."""
         raise NotImplementedError
