@@ -824,7 +824,7 @@ def _make_transcriber(config: dict[str, Any]) -> Callable[[np.ndarray], str]:
     settings = config.get("whisper", {})
     engine = str(config.get("voice", {}).get("engine", "kokoro")).strip().lower()
     if sys.platform == "win32" and settings.get("device", "cpu") == "cuda" and engine in {
-        "kokoro", "chatterbox_turbo",
+        "kokoro", "chatterbox", "chatterbox_turbo",
     }:
         # CTranslate2 and PyTorch ship different cuDNN DLL sets on Windows.
         # Load Torch's complete set first, before CTranslate2 loads its core

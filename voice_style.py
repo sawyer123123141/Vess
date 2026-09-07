@@ -1,4 +1,4 @@
-"""Validated immutable vocal sampling profiles for local TTS."""
+"""Validated immutable vocal delivery profiles for local TTS."""
 
 from __future__ import annotations
 
@@ -16,13 +16,23 @@ class VocalStyle:
     top_k: int = 1000
     repetition_penalty: float = 1.2
     event_tag: str | None = None
+    exaggeration: float = 0.5
+    cfg_weight: float = 0.5
 
     def generate_kwargs(self) -> dict[str, float | int]:
+        """Return the sampling controls supported by Chatterbox Turbo."""
         return {
             "temperature": self.temperature,
             "top_p": self.top_p,
             "top_k": self.top_k,
             "repetition_penalty": self.repetition_penalty,
+        }
+
+    def chatterbox_generate_kwargs(self) -> dict[str, float]:
+        """Return the explicit delivery controls supported by standard Chatterbox."""
+        return {
+            "exaggeration": self.exaggeration,
+            "cfg_weight": self.cfg_weight,
         }
 
 
@@ -32,6 +42,8 @@ class _VoiceDelta:
     top_p: float = 0.0
     top_k: int = 0
     repetition_penalty: float = 0.0
+    exaggeration: float = 0.0
+    cfg_weight: float = 0.0
     allowed_events: tuple[str, ...] = ()
 
 
@@ -84,6 +96,16 @@ class VoiceStyleResolver:
                 1.5,
             ), 6),
             event_tag=event_tag,
+            exaggeration=round(_clamp(
+                base.exaggeration + delta.exaggeration * intensity,
+                0.35,
+                0.85,
+            ), 6),
+            cfg_weight=round(_clamp(
+                base.cfg_weight + delta.cfg_weight * intensity,
+                0.2,
+                0.7,
+            ), 6),
         )
 
 
@@ -135,6 +157,16 @@ def _validated_mood_profiles(
                 1.05,
                 1.5,
             ),
+            exaggeration=_clamp(
+                _finite(voice.get("exaggeration"), NEUTRAL_VOCAL_STYLE.exaggeration),
+                0.35,
+                0.85,
+            ),
+            cfg_weight=_clamp(
+                _finite(voice.get("cfg_weight"), NEUTRAL_VOCAL_STYLE.cfg_weight),
+                0.2,
+                0.7,
+            ),
         )
     profiles.setdefault("neutral", NEUTRAL_VOCAL_STYLE)
     return profiles
@@ -156,6 +188,8 @@ def _validated_performance_profiles(
                 voice.get("repetition_penalty_delta"),
                 0.0,
             ),
+            exaggeration=_finite(voice.get("exaggeration_delta"), 0.0),
+            cfg_weight=_finite(voice.get("cfg_weight_delta"), 0.0),
             allowed_events=_validated_events(voice.get("events", ())),
         )
     return profiles

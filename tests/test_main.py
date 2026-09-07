@@ -40,6 +40,26 @@ class MainTests(unittest.TestCase):
 
         self.assertIn("neutral", performances)
 
+    def test_repository_voice_profiles_match_blind_review_bounds(self) -> None:
+        moods = main._load("moods.json")
+
+        self.assertEqual(
+            {
+                name: (
+                    entry["voice"]["exaggeration"],
+                    entry["voice"]["cfg_weight"],
+                )
+                for name, entry in moods.items()
+            },
+            {
+                "neutral": (0.5, 0.5),
+                "happy": (0.7, 0.3),
+                "sad": (0.5, 0.5),
+                "annoyed": (0.6, 0.4),
+                "curious": (0.6, 0.4),
+            },
+        )
+
     def test_repository_barge_in_config_is_dormant_and_complete(self) -> None:
         config = main._load("config.json")
 

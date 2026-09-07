@@ -1,0 +1,23 @@
+{
+  "kind": "generated_vess_voice_reference",
+  "sample_rate": 24000,
+  "duration_ms": 8720.0,
+  "sha256": "D99F481CD9608A015960B4CA49910914D34A8045AF1AD5411CFDE372F8E09B1F",
+  "source_audition": "20260907T022236Z-ba79c6b3898b4b80add55532ff698ab8",
+  "source_samples": [
+    {
+      "sample_id": "sample-015",
+      "sha256": "6DD6D77FAE9B19C4BB08330652EFD265C9E31C8E9F40132ACC8E6C6A022A6C24"
+    },
+    {
+      "sample_id": "sample-029",
+      "sha256": "57A149C2A79BA2814CD06D3E9E33658B177F5B3023438C1D10D139F96EF2556A"
+    },
+    {
+      "sample_id": "sample-048",
+      "sha256": "92CE2C8C1282D9F0C9B7480E65E271387EC87E392600225120E994239BDF8FDD7"
+    }
+  ],
+  "construction": "Concatenate sources in listed order with 160ms silence between clips.",
+  "owner_basis": "Each source was positively rated for naturalness or Vess character."
+}

@@ -18,4 +18,8 @@ def create_tts_engine(config: dict[str, Any]) -> TTSEngine:
         from output.tts.chatterbox_turbo import ChatterboxTurboEngine
 
         return ChatterboxTurboEngine(config)
+    if name == "chatterbox":
+        from output.tts.chatterbox import ChatterboxEngine
+
+        return ChatterboxEngine(config)
     raise ValueError(f"unknown TTS engine: {name!r}")

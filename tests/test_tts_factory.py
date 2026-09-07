@@ -21,6 +21,16 @@ class TtsFactoryTests(unittest.TestCase):
         self.assertEqual(type(engine).__name__, "ChatterboxTurboEngine")
         self.assertIsNone(engine._model)
 
+    def test_standard_chatterbox_selection_builds_lazy_adapter(self) -> None:
+        engine = create_tts_engine({
+            "voice": {
+                "engine": "chatterbox",
+                "chatterbox": {"reference_audio": "assets/voice/vess-reference.wav"},
+            }
+        })
+        self.assertEqual(type(engine).__name__, "ChatterboxEngine")
+        self.assertIsNone(engine._model)
+
     def test_unknown_engine_fails_clearly(self) -> None:
         with self.assertRaisesRegex(ValueError, "unknown TTS engine"):
             create_tts_engine({"voice": {"engine": "made_up"}})

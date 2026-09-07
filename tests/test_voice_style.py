@@ -51,6 +51,63 @@ class VoiceStyleResolverTests(unittest.TestCase):
             VocalStyle(0.52, 0.81, 225, 1.27),
         )
 
+    def test_standard_chatterbox_controls_use_mood_specific_bases_and_bounded_delivery(self) -> None:
+        moods = {
+            "neutral": {"voice": {}},
+            "happy": {"voice": {"exaggeration": 0.7, "cfg_weight": 0.3}},
+            "sad": {"voice": {"exaggeration": 0.5, "cfg_weight": 0.5}},
+        }
+        performances = load_performance_definitions({
+            "neutral": {},
+            "playful": {
+                "voice": {
+                    "exaggeration_delta": 0.15,
+                    "cfg_weight_delta": -0.1,
+                }
+            },
+            "sympathetic": {
+                "voice": {
+                    "exaggeration_delta": 0.0,
+                    "cfg_weight_delta": 0.0,
+                }
+            },
+        })
+        resolver = VoiceStyleResolver(moods, performances)
+
+        happy = resolver.resolve("happy", PerformanceCue("playful", 0.5))
+        sad = resolver.resolve("sad", PerformanceCue("sympathetic", 1.0))
+
+        self.assertEqual(happy.exaggeration, 0.775)
+        self.assertEqual(happy.cfg_weight, 0.25)
+        self.assertEqual(
+            happy.chatterbox_generate_kwargs(),
+            {"exaggeration": 0.775, "cfg_weight": 0.25},
+        )
+        self.assertEqual(sad.exaggeration, 0.5)
+        self.assertEqual(sad.cfg_weight, 0.5)
+
+    def test_standard_chatterbox_controls_reject_invalid_values_and_cap_theatricality(self) -> None:
+        moods = {
+            "neutral": {
+                "voice": {
+                    "exaggeration": True,
+                    "cfg_weight": math.nan,
+                }
+            },
+            "happy": {
+                "voice": {
+                    "exaggeration": 3.0,
+                    "cfg_weight": -2.0,
+                }
+            },
+        }
+        resolver = VoiceStyleResolver(moods, {})
+
+        self.assertEqual(resolver.resolve("neutral", PerformanceCue()).exaggeration, 0.5)
+        self.assertEqual(resolver.resolve("neutral", PerformanceCue()).cfg_weight, 0.5)
+        self.assertEqual(resolver.resolve("happy", PerformanceCue()).exaggeration, 0.85)
+        self.assertEqual(resolver.resolve("happy", PerformanceCue()).cfg_weight, 0.2)
+
     def test_invalid_fields_use_defaults_before_extremes_are_clamped(self) -> None:
         moods = {
             "neutral": {

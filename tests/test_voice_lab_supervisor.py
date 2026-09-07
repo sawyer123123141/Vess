@@ -319,6 +319,24 @@ class SupervisorTests(unittest.TestCase):
         ):
             _production_child_import_probe(self.root, _config(), {})
 
+    def test_offline_probe_selects_standard_chatterbox_cache(self) -> None:
+        completed = subprocess.CompletedProcess((), 0, "", "")
+        config = _config()
+        config["voice"] = {
+            "engine": "chatterbox",
+            "chatterbox": {"reference_audio": "voice.wav"},
+        }
+
+        with mock.patch(
+            "voice_lab.supervisor.subprocess.run",
+            return_value=completed,
+        ) as run:
+            _production_child_import_probe(self.root, config, {})
+
+        probe = run.call_args.args[0][2]
+        self.assertIn("chatterbox.tts", probe)
+        self.assertIn("chatterbox.tts_turbo", probe)
+
     def test_preexisting_ollama_server_is_never_stopped(self) -> None:
         owned_server = _Process("serve", 77, 0)
         code, _attempt = run_baseline(

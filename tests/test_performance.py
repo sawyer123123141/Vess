@@ -105,6 +105,8 @@ class PerformanceTests(unittest.TestCase):
                     "top_p_delta": -0.08,
                     "top_k_delta": "-450",
                     "repetition_penalty_delta": True,
+                    "exaggeration_delta": 0.12,
+                    "cfg_weight_delta": "-0.05",
                     "events": [" SIGH ", "sigh", "not-real", 3],
                     "ignored": 9,
                 }
@@ -116,6 +118,8 @@ class PerformanceTests(unittest.TestCase):
             "top_p_delta": -0.08,
             "top_k_delta": -450.0,
             "repetition_penalty_delta": 0.0,
+            "exaggeration_delta": 0.12,
+            "cfg_weight_delta": -0.05,
             "events": ("sigh",),
         })
 

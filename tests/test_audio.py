@@ -584,6 +584,7 @@ class TranscriberTests(unittest.TestCase):
         original_import = __import__
         for platform, device, engine, expected in (
             ("win32", "cuda", "chatterbox_turbo", ["torch", "faster_whisper"]),
+            ("win32", "cuda", "chatterbox", ["torch", "faster_whisper"]),
             ("win32", "cuda", "kokoro", ["torch", "faster_whisper"]),
             ("win32", "cpu", "chatterbox_turbo", ["faster_whisper"]),
             ("linux", "cuda", "chatterbox_turbo", ["faster_whisper"]),

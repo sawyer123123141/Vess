@@ -71,6 +71,8 @@ _VOICE_DELTA_KEYS = (
     "top_p_delta",
     "top_k_delta",
     "repetition_penalty_delta",
+    "exaggeration_delta",
+    "cfg_weight_delta",
 )
 
 

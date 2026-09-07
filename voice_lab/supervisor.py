@@ -633,16 +633,18 @@ def _production_child_import_probe(root: Path, config: dict[str, object], enviro
         "from perception.audio import _make_transcriber; "
         "from output.tts.factory import create_tts_engine; "
         "from faster_whisper.utils import download_model; "
+        "from huggingface_hub import snapshot_download; "
         "cfg=json.loads(sys.stdin.read()); "
         "wm=str(cfg.get('whisper',{}).get('model','small')); "
         "pathlib.Path(wm).exists() or download_model(wm,local_files_only=True); "
         "engine=str(cfg.get('voice',{}).get('engine','kokoro')).lower(); "
         "create_tts_engine(cfg); "
-        "exec(\"from chatterbox.tts_turbo import REPO_ID, ChatterboxTurboTTS\\n"
-        "from huggingface_hub import snapshot_download\\n"
-        "snapshot_download(repo_id=REPO_ID, local_files_only=True, "
-        "allow_patterns=['*.safetensors','*.json','*.txt','*.pt','*.model'])\") "
-        "if engine=='chatterbox_turbo' else None"
+        "module_name={'chatterbox':'chatterbox.tts',"
+        "'chatterbox_turbo':'chatterbox.tts_turbo'}.get(engine); "
+        "module=__import__(module_name,fromlist=['REPO_ID']) if module_name else None; "
+        "snapshot_download(repo_id=module.REPO_ID, local_files_only=True, "
+        "allow_patterns=['*.safetensors','*.json','*.txt','*.pt','*.model']) "
+        "if module else None"
     )
     result = subprocess.run(
         (sys.executable, "-c", probe),
