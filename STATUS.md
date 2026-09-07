@@ -2,6 +2,49 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — interrupted annoyed delivery now matches its face
+
+The owner's focused annoyed-voice review preferred dry-reference variants C
+and D. The current common reference (A) was too enthusiastic, while B was
+natural enough for other situations but did not sound mad. D's isolated sigh
+helped communicate annoyance, though its transition into speech was too fast.
+
+Commit `41ba54c` therefore gives annoyed standard-Chatterbox delivery its own
+dry reference at `exaggeration=0.75` and `cfg_weight=0.30`. A slowed isolated
+sigh plus a 240ms pause is used only on the first clause after a committed
+barge-in that the mood classifier marks annoyed; ordinary annoyed replies and
+later clauses do not sigh. Debug telemetry now records the resolved reference,
+prelude, exaggeration, and CFG values. Startup sequencing was also changed so
+Whisper finishes loading before the background TTS acknowledgement prewarm,
+avoiding the previously observed simultaneous cold GPU loads. That startup
+change still needs a real `main.py` timing check.
+
+Focused voice, coordinator, LLM, interruption, factory, audio, Voice Lab, and
+startup-order tests pass 165/165. A real RTX 3070 integrated smoke completed
+against code `41ba54c` and exercised the intended path: generation 2 was
+cancelled for `barge_in`, two stale clauses were skipped, the mood changed from
+curious to annoyed, and replacement generation 4 used
+`assets/voice/vess-annoyed-reference.wav` at `0.75/0.30`. Only its first clause
+used `assets/voice/vess-annoyed-sigh.wav`; generation 4 reached playback and
+drained. Evidence is in:
+
+`artifacts/voice-lab/standard-candidate-smoke/20260907T171237Z-70b8089d33fe4931bf917b36b1af1516/`
+
+The run completed without an error or out-of-memory event and cleanup completed.
+Whole-GPU use peaked at 7981/8192MiB, leaving 211MiB measured headroom, then
+settled to 319MiB after process exit. The interrupted replacement reached first
+playback in 8.606s: 0.405s transcription, 0.875s to the first LLM clause, and
+7.425s for the first annoyed synthesis including its first alternate-reference
+conditioning. Aggregate synthesized RTF was 1.191; render p95 was 0.820ms with
+no recorded missed deadlines. The cold direct trial was much slower at 124.834s
+to first playback, including 79.301s to the first LLM clause and 45.158s for
+first synthesis, so this run does not support a startup-speed improvement claim.
+
+The annoyed reference and sigh have now passed technical integration, cleanup,
+and interruption checks. Their live sound and slower sigh timing still require
+one short owner review. The 211MiB GPU margin remains too small for robust
+acceptance, and full hardware acceptance remains pending.
+
 ## 2026-09-07 — standard Chatterbox candidate passes bounded integrated smoke
 
 Commit `c84acb2` adds a lazy standard-Chatterbox engine behind the existing
