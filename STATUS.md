@@ -2,6 +2,43 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — expressive voice candidate ready for owner audition
+
+The isolated `codex/expressive-voice` branch now applies bounded Chatterbox
+Turbo sampling profiles from persistent mood and sentence performance, while
+preserving an immutable style snapshot at the speech queue boundary. Commit
+`19974ef` adds the resolver and engine contract. Commit `cd6528b` adds validated
+optional speech events, removes the automatic playful chuckle, and tightens the
+stable prompt against canned enthusiasm, restatement, and routine closing
+questions. Commit `094b58d` adds the blind Voice Lab audition with matched
+seeds, rotated profile order, opaque WAV IDs, a separately written answer key,
+raw and cleaned dialogue evidence, exclusive output paths, and retained failure
+or interruption markers.
+
+The initial profiles are deliberately noticeable and await owner listening.
+No hardware audition, new smoke/full acceptance run, naturalness improvement,
+or latency improvement is claimed. The prior accepted hardware baseline remains
+the current quantitative reference.
+
+Verification: 162 selected hardware-free style, prompt, voice, cancellation,
+interruption, Voice Lab, production-session, supervisor, and child-lifecycle
+tests passed in 4.595 seconds. `git diff --check` passed. The full suite and all
+hardware models were not run. The owner audition must use branch code with the
+protected local config supplied read-only:
+
+```powershell
+cd C:\Users\sawye\OneDrive\Documents\ChatGPT\vess\benchmark-hardening
+& "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" tools\voice_lab.py audition --takes 1 --schedule-seed 20260906 --config C:\Users\sawye\Vess\config.json
+```
+
+Protected identities remain unchanged: `config.json`
+`E9B016B0A8E9ACD9F1CCB39BDBA721DDBD371D3F4423D665F8B45C2B96ADB55D`,
+manifest `AFBEBA692F09919C05F7238234DDA96074B685A8B743A432F13E4EC20985E65A`,
+wake WAV `EF0855C028F6752186B4E0BA6F34FC7872A3E2CE7194EF58DDC7CA7B8B19955B`,
+and stop WAV `E1F2812BAF0C67E0CC8AC343CD14EF098C6CE23AFC5415BD7D853663060EAB49`.
+Both Git stashes remain `fc1f51cd3a76d8d6a9ca31bb07e2d09c21a34a5e` and
+`0e58e0eb5bd581a43b563a9b661cdb19d78fb2f3`.
+
 ## 2026-09-06 — hardware smoke and full baseline accepted
 
 The standalone owner launcher completed both required stages against local main
