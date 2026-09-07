@@ -2,6 +2,30 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — conversational tool loop design approved
+
+The owner approved a first tool-system batch limited to conversational routing
+through the existing appearance registry. The live failure was caused by
+Whisper transcribing an eye-color request as “I want your iCloud to be torque
+always,” followed by “I said turquoise.” The correction lacked a local command
+verb, so it reached free-form chat; Vess promised a turquoise change without a
+`command_executed` event and the rendered state remained pink.
+
+The approved design replaces the existing mood-only classifier with one bounded
+turn planner that sees recent delivered conversation and returns a mood plus at
+most one proposed registry call. Clear appearance commands keep the local fast
+path. Planned calls remain subject to registry validation and generation
+freshness checks, and only committed execution may produce a success response.
+Planner failures produce a deterministic retry response instead of falling
+through to free-form chat. Web search, shell, files, and app control are outside
+this batch.
+
+The design is in
+`docs/superpowers/specs/2026-09-07-conversational-tool-loop-design.md`. A single
+warm local Ollama feasibility probe used recent messages to resolve “I said
+turquoise” as `set_color_hex #40E0D0` in 1.625 seconds; this is not a benchmark
+or speed claim. Implementation awaits owner review of the written spec.
+
 ## 2026-09-07 — deterministic appearance commands replace unreliable chat
 
 The owner considers the current face/voice mood match good enough for this
