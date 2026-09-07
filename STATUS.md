@@ -2,6 +2,47 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — standard Chatterbox candidate passes bounded integrated smoke
+
+Commit `c84acb2` adds a lazy standard-Chatterbox engine behind the existing
+TTS interface, packages the 8.72-second accepted common reference with hash
+`D99F481CD9608A015960B4CA49910914D34A8045AF1AD5411CFDE372F8E09B1F`, and
+adds mood-specific standard controls derived from the owner's blind review.
+Sad remains capped at neutral delivery (`0.5/0.5`); the rejected universal
+`1.0/0.3` theatrical setting is not used. The existing Turbo sampling controls
+and face definitions are unchanged. Cancellation checks cover transformer and
+decoder boundaries and restore temporary hooks after each synthesis.
+
+The focused voice, interruption, factory, style, audio, and Voice Lab suite
+passes 113/113 tests. A broader selected run passed 118/119; the one failure is
+the pre-existing protected local `config.json` barge-in value differing from a
+repository assertion. The config was not changed to satisfy that test.
+
+A real two-trial RTX 3070 smoke completed using an in-memory candidate override,
+so production `config.json` was never edited. Both the normal and interrupted
+trials completed, no error event occurred, the primary interrupted generation
+was paused and cancelled for `barge_in`, stale queued speech was skipped, and
+replacement generation 4 reached playback and drain. The evidence is in:
+
+`artifacts/voice-lab/standard-candidate-smoke/20260907T162950Z-9a55aba609a048468af04e0fec710f44/`
+
+This is a technical fit with material limits, not an acceptance result. Peak
+whole-GPU use was 7977/8192MiB, leaving only 215MiB measured headroom. GPU use
+returned to 329MiB after process exit and Ollama reported no loaded model. The
+cold direct path took 109.515s to first playback: 51.997s to the first LLM
+clause and 55.665s for the first TTS synthesis including cold model load. In the
+subsequent interruption trial, transcription took 0.377s, first LLM clause
+0.523s, first TTS synthesis 2.679s, and replacement first playback 8.201s after
+submission. That trial's aggregate synthesized RTF was 1.356. Render p95 was
+under 0.9ms with no recorded missed deadlines.
+
+The candidate therefore warrants a short owner live voice/face review, but the
+215MiB GPU margin is too small to declare robust acceptance or switch production
+configuration. Full hardware acceptance remains pending. If the voice quality
+is clearly better, the next engineering target is reducing cold-start cost and
+GPU residency before activation. Cross-turn emotional accumulation remains
+deferred until fixed mood profiles are audibly reliable.
+
 ## 2026-09-07 — consistent-voice blind review decoded
 
 The owner completed the 16-sample blind review. The answer key shows that
