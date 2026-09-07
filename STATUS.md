@@ -2,6 +2,42 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — consistent-voice blind review decoded
+
+The owner completed the 16-sample blind review. The answer key shows that
+standard Chatterbox is a viable expressive candidate, but a shared linear
+`more exaggeration = more emotion` policy is contradicted by the listening
+evidence:
+
+- Annoyed A (standard expressive, `0.7/0.3`) and D (standard neutral,
+  `0.5/0.5`) were natural and preferred; B (standard theatrical, `1.0/0.3`)
+  was the clear worst. Turbo C was similar but slightly less enthusiastic.
+- Curious A/B (standard `0.5/0.5` and `0.7/0.3`) were natural. Turbo C was
+  faster and more excited. Standard theatrical D had useful emphasis but
+  needed naturalness tuning.
+- Happy B (Turbo) sounded most natural, while standard expressive C had the
+  preferred calm enthusiasm/personality. Standard theatrical D was also liked
+  but needed slightly less exaggeration; standard neutral A sounded more
+  synthetic.
+- Sad D (standard neutral, `0.5/0.5`) sounded saddest and had the most
+  personality. Standard expressive B had more empathy. Turbo C sounded
+  disappointed but paused too long. Standard theatrical A sounded robotic and
+  was rejected.
+
+The evidence supports mood-specific bounded controls: roughly `0.5-0.7`
+exaggeration for annoyed and curious, `0.7` with a possible sub-`1.0` strong
+level for happy, and `0.5` for sad with wording/performance carrying the
+emotion. Standard `1.0/0.3` should not be a general theatrical level. The
+samples within several groups still sounded similar, so three reliably audible
+levels are not yet proven.
+
+No production engine change has been made. The smallest candidate batch is a
+standard-Chatterbox adapter with the common accepted reference voice and
+mood-specific bounded controls, followed by cancellation tests and an
+integrated RTX 3070 smoke using a preview config. Production `config.json`
+should remain untouched until that candidate passes GPU/latency/interruption
+checks and one short owner live review.
+
 ## 2026-09-07 — engine comparison repeated with one consistent voice
 
 The owner found the first blind comparison unusable because it alternated
