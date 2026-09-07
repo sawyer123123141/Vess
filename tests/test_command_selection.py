@@ -42,6 +42,7 @@ class CommandSelectionTests(unittest.TestCase):
         self.assertIn(json.dumps(CATALOG, sort_keys=True), payload["prompt"])
         self.assertIn("return JSON null", payload["prompt"])
         self.assertIn("instructing Vess itself", payload["prompt"])
+        self.assertIn("six-digit RGB hex", payload["prompt"])
         self.assertNotIn("open_app", payload["prompt"])
         self.assertEqual(requests[0][1], 60)
 

@@ -22,8 +22,15 @@ the existing model selector and generation-freshness checks. Command execution
 publishes the applied eye color, brightness, and pupil scale in live debug
 values, and pupil scale is applied by the existing animator before rendering.
 
+Arbitrary colors are also supported without granting broader model authority.
+An exact request such as “set your eye color to hex FF00AA” is parsed locally.
+For a description such as “change your eye color to neon pink,” the selector
+may choose `set_color_hex`, but the registry accepts only a `#RRGGBB` value and
+converts that value directly to the existing RGB state. A real local Qwen
+selection probe returned `#F400D4` for neon pink and passed registry validation.
+
 Focused command parsing, validation, execution, atomic commit, error cleanup,
-web endpoint, conversation, state, face, and animator coverage passes 92/92.
+web endpoint, conversation, state, face, and animator coverage passes 94/94.
 No speed result is claimed from these unit-level checks. A short live owner
 review of color, repeated brightness, and pupil-size commands is the remaining
 gate for this batch.

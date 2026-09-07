@@ -34,6 +34,14 @@ class CommandRegistryTests(unittest.TestCase):
                     }
                 },
                 "reset_color": {"arguments": {}},
+                "set_color_hex": {
+                    "arguments": {
+                        "hex": {
+                            "type": "string",
+                            "pattern": "^#[0-9A-Fa-f]{6}$",
+                        }
+                    }
+                },
                 "adjust_brightness": {
                     "arguments": {
                         "direction": {
@@ -57,6 +65,7 @@ class CommandRegistryTests(unittest.TestCase):
         self.assertTrue(self.registry.is_candidate("turn blue"))
         self.assertTrue(self.registry.is_candidate("Could you make yourself red?"))
         self.assertTrue(self.registry.is_candidate("please change your color to blue"))
+        self.assertTrue(self.registry.is_candidate("change your eye color to neon pink"))
         self.assertFalse(self.registry.is_candidate("why is the sky blue?"))
         self.assertFalse(self.registry.is_candidate("why does the sky turn blue?"))
         self.assertFalse(self.registry.is_candidate("Can you explain why lights turn red?"))
@@ -69,6 +78,9 @@ class CommandRegistryTests(unittest.TestCase):
                 "set_color", {"name": "red"}
             ),
             "reset your eye color": CommandCall("reset_color", {}),
+            "set your eye color to hex FF00AA": CommandCall(
+                "set_color_hex", {"hex": "#FF00AA"}
+            ),
             "make it even brighter": CommandCall(
                 "adjust_brightness", {"direction": "up"}
             ),
@@ -114,6 +126,7 @@ class CommandRegistryTests(unittest.TestCase):
             {"name": "set_color", "arguments": {"name": "blue"}, "extra": True},
             {"name": "adjust_brightness", "arguments": {"direction": "sideways"}},
             {"name": "set_pupil_size", "arguments": {"size": "huge"}},
+            {"name": "set_color_hex", "arguments": {"hex": "not-a-color"}},
             ["set_color", "blue"],
             None,
         )
@@ -131,6 +144,29 @@ class CommandRegistryTests(unittest.TestCase):
             result.event_payload,
             {"name": "set_color", "arguments": {"name": "blue"}},
         )
+
+    def test_validate_and_execute_accepts_only_six_digit_hex_colors(self) -> None:
+        self.assertEqual(
+            self.registry.validate(
+                {"name": "set_color_hex", "arguments": {"hex": "#ff00aa"}}
+            ),
+            CommandCall("set_color_hex", {"hex": "#FF00AA"}),
+        )
+        for value in ("FF00AA", "#F0A", "#GG00AA", "#FF00AA00", 123456):
+            with self.subTest(value=value):
+                self.assertIsNone(
+                    self.registry.validate(
+                        {"name": "set_color_hex", "arguments": {"hex": value}}
+                    )
+                )
+
+        result = self.registry.execute(
+            CommandCall("set_color_hex", {"hex": "#12ABEF"})
+        )
+
+        with self.state.locked():
+            self.assertEqual(self.state.color, (0x12, 0xAB, 0xEF))
+        self.assertEqual(result.spoken_response, "Hex 12ABEF.")
 
     def test_execute_updates_brightness_and_pupil_size_with_bounded_values(self) -> None:
         self.registry.execute(CommandCall("adjust_brightness", {"direction": "up"}))

@@ -334,7 +334,9 @@ class OllamaClient:
             "Select a command only when the user is instructing Vess itself to perform "
             "one of the available actions. Otherwise return JSON null. Return JSON only: "
             "either one object with exactly the fields name and arguments, or null. Do not "
-            "invent commands, arguments, values, shell text, paths, or code.\n"
+            "invent commands, argument fields, shell text, paths, or code. Use listed enum "
+            "values exactly. For set_color_hex only, translate a descriptive eye color into "
+            "a matching valid six-digit RGB hex value beginning with #.\n"
             f"Available command catalog: {catalog_json}\n"
             f"User utterance: {transcript}"
         )

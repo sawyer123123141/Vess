@@ -65,6 +65,14 @@ class CommandRegistry:
                 }
             },
             "reset_color": {"arguments": {}},
+            "set_color_hex": {
+                "arguments": {
+                    "hex": {
+                        "type": "string",
+                        "pattern": "^#[0-9A-Fa-f]{6}$",
+                    }
+                }
+            },
             "adjust_brightness": {
                 "arguments": {
                     "direction": {
@@ -91,6 +99,13 @@ class CommandRegistry:
             return None
         verb = tokens[verb_index]
         tail = tokens[verb_index + 1 :]
+
+        for token in tail:
+            if "hex" not in tail and f"#{token}" not in text.lower():
+                continue
+            hex_color = _canonical_hex(f"#{token}")
+            if hex_color is not None:
+                return CommandCall("set_color_hex", {"hex": hex_color})
 
         colors = [name for name in self._colors if name in tail]
         if len(colors) == 1:
@@ -126,7 +141,10 @@ class CommandRegistry:
         verb_index = _command_verb_index(tokens)
         if verb_index is None:
             return False
-        return any(token in self._colors for token in tokens[verb_index + 1 :])
+        tail = tokens[verb_index + 1 :]
+        if any(token in self._colors for token in tail):
+            return True
+        return bool({"color", "colour", "eye", "eyes"}.intersection(tail))
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""
@@ -142,6 +160,10 @@ class CommandRegistry:
                 return CommandCall("set_color", {"name": color_name})
         elif name == "reset_color" and not arguments:
             return CommandCall("reset_color", {})
+        elif name == "set_color_hex" and set(arguments) == {"hex"}:
+            hex_color = _canonical_hex(arguments.get("hex"))
+            if hex_color is not None:
+                return CommandCall("set_color_hex", {"hex": hex_color})
         elif name == "adjust_brightness" and set(arguments) == {"direction"}:
             direction = arguments.get("direction")
             if direction in ("up", "down"):
@@ -166,6 +188,14 @@ class CommandRegistry:
             with self._state.locked():
                 self._state.color = self._colors[color_name]
             spoken_response = f"{color_name.capitalize()}."
+        elif validated.name == "set_color_hex":
+            hex_color = str(arguments["hex"])
+            with self._state.locked():
+                self._state.color = tuple(
+                    int(hex_color[index : index + 2], 16)
+                    for index in (1, 3, 5)
+                )
+            spoken_response = f"Hex {hex_color[1:]}."
         elif validated.name == "reset_color":
             with self._state.locked():
                 self._state.color = None
@@ -228,3 +258,12 @@ def _tokens(value: str) -> list[str]:
         for character in value
     )
     return normalized.split()
+
+
+def _canonical_hex(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) != 7 or not value.startswith("#"):
+        return None
+    digits = value[1:]
+    if any(character.lower() not in "0123456789abcdef" for character in digits):
+        return None
+    return f"#{digits.upper()}"

@@ -84,6 +84,24 @@ class CommandFlowTests(unittest.TestCase):
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual([text for _, text in voice.clauses], ["Brighter."])
 
+    def test_descriptive_eye_color_uses_validated_hex_selector(self) -> None:
+        state = State()
+        client = RecordingClient(
+            selection={"name": "set_color_hex", "arguments": {"hex": "#FF10A8"}}
+        )
+        voice = DeliveringVoice()
+        worker = _worker(state, client, voice)
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("change your eye color to neon pink")
+        worker.close()
+
+        with state.locked():
+            self.assertEqual(state.color, (255, 16, 168))
+        self.assertEqual(client.select_requests, ["change your eye color to neon pink"])
+        self.assertEqual(client.stream_requests, 0)
+
     def test_invalid_selector_output_falls_through_to_normal_conversation(self) -> None:
         state = State()
         client = RecordingClient(
