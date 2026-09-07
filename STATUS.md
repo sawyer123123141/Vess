@@ -2,6 +2,44 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — standard Chatterbox feasibility passed; blind review pending
+
+An isolated TTS-only probe established that standard Chatterbox can load and
+synthesize on the RTX 3070. Its first uncached run downloaded the model and is
+not a startup benchmark. A second cached, separate-process comparison produced
+16/16 valid WAVs: current Turbo for happy, sad, annoyed, and curious, plus
+standard Chatterbox at neutral (`exaggeration=0.5`, `cfg_weight=0.5`), expressive
+(`0.7`, `0.3`), and theatrical (`1.0`, `0.3`) levels. Each standard level used
+the same text and seed within a mood. The blind artifact is:
+
+`artifacts/voice-lab/engine-comparisons/20260907T041812Z-26c061bd22f7429b8faac4b68d7c7f6a/`
+
+All answer-key records have unique blind sample names and matching WAV frame
+counts/sample rates. Both engine workers returned zero, no failure artifact or
+error/traceback line exists, the workers exited, and GPU use returned to 485MiB.
+The comparison used code `dfb176c` and the protected config hash
+`E9B016B0A8E9ACD9F1CCB39BDBA721DDBD371D3F4423D665F8B45C2B96ADB55D`.
+That config has no reference audio, so both engines used their own built-in
+voices; this audition compares the actual live Turbo baseline with a candidate
+engine, not identical speaker conditioning.
+
+Cached process start through the first `Ready.` synthesis was about 19.9s for
+standard Chatterbox and 54.7s for Turbo in these isolated workers. Warm sample
+synthesis was 2.508s median for standard (2.283-3.082s) and 1.600s median for
+Turbo (1.294-1.990s). Maximum TTS-only CUDA allocation/reservation was
+3199/3302MiB for standard and 2853/2994MiB for Turbo. These are single-run local
+observations, not production speed improvements. The earlier integrated Turbo
+acceptance peaked at 7979/8192MiB dedicated VRAM, so standard's larger isolated
+footprint creates a material full-stack fit risk; an integrated smoke is
+required before any production switch.
+
+No emotional-quality winner is claimed until the owner completes `REVIEW.md`.
+Interruption behavior is also intentionally pending: standard Chatterbox has no
+Vess adapter yet. If a standard level clearly wins the blind review, the next
+bounded step is a cancellable adapter plus integrated cold/warm and interruption
+smoke. If it does not win, standard Chatterbox should be rejected without
+adding production complexity.
+
 ## 2026-09-06 — Chinese speech drift blocked; Turbo emotion approach rejected
 
 The latest live debug proves that the unexpected Chinese originated in Qwen's
