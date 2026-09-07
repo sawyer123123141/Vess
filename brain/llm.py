@@ -7,7 +7,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib import request as url_request
 
@@ -27,8 +27,12 @@ _IDENTITY_PROMPT = (
     "than like customer support. Answer the user's actual question first. Do not "
     "automatically end every response with a question, and do not repeatedly explain "
     "that you are an AI unless it is relevant or asked about. Playfulness is allowed; "
-    "fabricated human experiences are not. Reply naturally and concisely, in at most "
-    "two sentences."
+    "fabricated human experiences are not. Use contractions and direct, specific phrasing. "
+    "Do not add empty enthusiasm, canned acknowledgements, repeated restatements, or an "
+    "automatic closing question. Avoid stock lines such as 'Absolutely!', 'Ready for more "
+    "fun!', and 'How can I help?' unless those exact words genuinely fit the exchange. Let "
+    "the current mood affect word choice without announcing or explaining the mood. Reply "
+    "naturally and concisely, in at most two sentences."
 )
 
 _SOFT_CLAUSE_CHARS = 120
@@ -92,10 +96,22 @@ def build_prompt(
     sections = [_IDENTITY_PROMPT]
     if performances:
         tags = ", ".join(f"[[vess:{name}]]" for name in performances)
+        event_tags = []
+        for name, entry in performances.items():
+            voice = entry.get("voice", {})
+            events = voice.get("events", ()) if isinstance(voice, dict) else ()
+            event_tags.extend(f"[[vess:{name}|{event}]]" for event in events)
+        event_line = (
+            " Optional event examples: " + ", ".join(event_tags) + "."
+            if event_tags
+            else ""
+        )
         sections.append(
             "Response format: Prefix every sentence with exactly one tag from:\n"
             f"{tags}.\n"
-            "Choose how that sentence should be delivered. Do not explain or mention the tag."
+            "Choose how that sentence should be delivered. You may use at most one optional "
+            "event in the whole response, only when it fits the sentence."
+            f"{event_line} Do not explain or mention the tag."
         )
     sections.append(
         "Current state:\n"
@@ -141,6 +157,7 @@ def split_clauses(
     current_cue = PerformanceCue()
     needs_cue = True
     first_clause = True
+    event_used = False
 
     for chunk in chunks:
         pending += chunk
@@ -160,7 +177,14 @@ def split_clauses(
             clean_text = pending[: end + 1].strip()
             pending = pending[end + 1 :]
             if clean_text:
-                yield SpeechClause(clean_text, current_cue)
+                emitted_cue = current_cue
+                if emitted_cue.event is not None:
+                    if event_used:
+                        emitted_cue = replace(emitted_cue, event=None)
+                    else:
+                        event_used = True
+                    current_cue = replace(current_cue, event=None)
+                yield SpeechClause(clean_text, emitted_cue)
                 first_clause = False
 
             if boundary in _STRONG_BOUNDARIES:
@@ -170,6 +194,8 @@ def split_clauses(
     if needs_cue:
         pending, current_cue = _finish_performance_prefix(pending, definitions)
     if pending.strip():
+        if current_cue.event is not None and event_used:
+            current_cue = replace(current_cue, event=None)
         yield SpeechClause(pending.strip(), current_cue)
 
 
@@ -189,9 +215,11 @@ def _consume_performance_prefix(
         closing = stripped.find("]]", len(_PERFORMANCE_PREFIX))
         if closing < 0:
             return None
-        label = stripped[len(_PERFORMANCE_PREFIX) : closing].strip().lower()
+        label, _, event = stripped[
+            len(_PERFORMANCE_PREFIX) : closing
+        ].strip().lower().partition("|")
         remaining = stripped[closing + 2 :].lstrip()
-        return remaining, cue_for_label(label, definitions)
+        return remaining, cue_for_label(label, definitions, event or None)
 
     return stripped, PerformanceCue()
 
@@ -208,8 +236,13 @@ def _finish_performance_prefix(
     if stripped.startswith(_PERFORMANCE_PREFIX):
         closing = stripped.find("]]", len(_PERFORMANCE_PREFIX))
         if closing >= 0:
-            label = stripped[len(_PERFORMANCE_PREFIX) : closing].strip().lower()
-            return stripped[closing + 2 :].lstrip(), cue_for_label(label, definitions)
+            label, _, event = stripped[
+                len(_PERFORMANCE_PREFIX) : closing
+            ].strip().lower().partition("|")
+            return (
+                stripped[closing + 2 :].lstrip(),
+                cue_for_label(label, definitions, event or None),
+            )
 
         parts = stripped.split(None, 1)
         return (parts[1] if len(parts) == 2 else ""), PerformanceCue()

@@ -22,6 +22,7 @@ TURBO_EVENT_NAMES = frozenset({
 class PerformanceCue:
     expression: str = "neutral"
     intensity: float = 0.0
+    event: str | None = None
 
 
 _SHAPE_LIMITS = {
@@ -167,10 +168,15 @@ def load_performance_definitions(
 def cue_for_label(
     label: str,
     definitions: dict[str, dict[str, object]],
+    event: str | None = None,
 ) -> PerformanceCue:
     """Return one configured cue, falling back to neutral for unknown labels."""
     name = label.strip().lower()
     entry = definitions.get(name)
     if entry is None:
         return PerformanceCue()
-    return PerformanceCue(name, float(entry["intensity"]))
+    voice = entry.get("voice", {})
+    allowed = voice.get("events", ()) if isinstance(voice, dict) else ()
+    normalized = " ".join(event.strip().lower().split()) if isinstance(event, str) else None
+    selected_event = normalized if normalized and normalized in allowed else None
+    return PerformanceCue(name, float(entry["intensity"]), selected_event)

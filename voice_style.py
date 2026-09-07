@@ -57,6 +57,16 @@ class VoiceStyleResolver:
         )
         delta = self._performances.get(performance.expression, _ZERO_DELTA)
         intensity = _clamp(_finite(performance.intensity, 0.0), 0.0, 1.0)
+        requested_event = (
+            " ".join(performance.event.strip().lower().split())
+            if isinstance(performance.event, str)
+            else None
+        )
+        event_tag = (
+            f"[{requested_event}]"
+            if requested_event in delta.allowed_events
+            else None
+        )
         return VocalStyle(
             temperature=round(_clamp(
                 base.temperature + delta.temperature * intensity,
@@ -73,6 +83,7 @@ class VoiceStyleResolver:
                 1.05,
                 1.5,
             ), 6),
+            event_tag=event_tag,
         )
 
 

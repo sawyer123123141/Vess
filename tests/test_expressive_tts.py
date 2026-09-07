@@ -8,6 +8,7 @@ import numpy as np
 
 from output.tts.chatterbox_turbo import ChatterboxTurboEngine
 from performance import PerformanceCue
+from voice_style import VocalStyle
 
 
 class RecordingModel:
@@ -16,7 +17,7 @@ class RecordingModel:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def generate(self, text: str) -> np.ndarray:
+    def generate(self, text: str, **kwargs: object) -> np.ndarray:
         self.calls.append(text)
         return np.ones(16, dtype=np.float32)
 
@@ -40,20 +41,36 @@ class ExpressiveTtsTests(unittest.TestCase):
             ["Neutral line.", "Barely playful.", "Unknown delivery."],
         )
 
-    def test_default_playful_cue_adds_one_trailing_chuckle(self) -> None:
+    def test_only_explicit_valid_event_changes_tts_text(self) -> None:
         engine, model = self.make_engine()
 
-        engine.synthesize("That's clever.", PerformanceCue("playful", 0.65))
+        engine.synthesize("Playful alone.", PerformanceCue("playful", 0.65))
+        engine.synthesize(
+            "Actually funny.",
+            PerformanceCue("amused", 0.5, "chuckle"),
+            style=VocalStyle(event_tag="[chuckle]"),
+        )
 
-        self.assertEqual(model.calls, ["That's clever. [chuckle]"])
-        self.assertEqual(model.calls[0].count("[chuckle]"), 1)
+        self.assertEqual(model.calls, ["Playful alone.", "Actually funny. [chuckle]"])
+
+    def test_arbitrary_style_event_tag_cannot_inject_tts_text(self) -> None:
+        engine, model = self.make_engine()
+        engine.synthesize(
+            "Keep this clean.",
+            PerformanceCue(),
+            style=VocalStyle(event_tag="[not-real]"),
+        )
+        self.assertEqual(model.calls, ["Keep this clean."])
 
     def test_cancellable_and_normal_paths_prepare_identical_expressive_text(self) -> None:
         engine, model = self.make_engine()
-        cue = PerformanceCue("playful", 0.65)
+        cue = PerformanceCue("playful", 0.65, "chuckle")
+        style = VocalStyle(event_tag="[chuckle]")
 
-        engine.synthesize("Same delivery.", cue)
-        engine.synthesize_cancellable("Same delivery.", cue, lambda: False)
+        engine.synthesize("Same delivery.", cue, style=style)
+        engine.synthesize_cancellable(
+            "Same delivery.", cue, lambda: False, style=style
+        )
 
         self.assertEqual(
             model.calls,

@@ -12,9 +12,10 @@ from state import State
 
 
 PERFORMANCES = {
-    "neutral": {"intensity": 0.0, "shape": {}, "movement": {}},
-    "playful": {"intensity": 0.65, "shape": {}, "movement": {}},
-    "thoughtful": {"intensity": 0.55, "shape": {}, "movement": {}},
+    "neutral": {"intensity": 0.0, "shape": {}, "movement": {}, "voice": {"events": ()}},
+    "amused": {"intensity": 0.5, "shape": {}, "movement": {}, "voice": {"events": ("chuckle",)}},
+    "playful": {"intensity": 0.65, "shape": {}, "movement": {}, "voice": {"events": ("chuckle", "laugh")}},
+    "thoughtful": {"intensity": 0.55, "shape": {}, "movement": {}, "voice": {"events": ()}},
 }
 
 
@@ -244,6 +245,44 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(clauses[1].performance.expression, "playful")
         self.assertEqual(clauses[-1].performance, PerformanceCue())
 
+    def test_optional_event_is_validated_and_limited_per_response(self) -> None:
+        clauses = list(split_clauses([
+            "[[vess:amused|chuckle]] That's good. "
+            "[[vess:playful|laugh]] Very good."
+        ], PERFORMANCES))
+        self.assertEqual(clauses, [
+            SpeechClause("That's good.", PerformanceCue("amused", 0.5, "chuckle")),
+            SpeechClause("Very good.", PerformanceCue("playful", 0.65)),
+        ])
+
+    def test_disallowed_event_keeps_valid_visual_expression(self) -> None:
+        self.assertEqual(
+            list(split_clauses(
+                ["[[vess:thoughtful|laugh]] Maybe."],
+                PERFORMANCES,
+            )),
+            [SpeechClause("Maybe.", PerformanceCue("thoughtful", 0.55))],
+        )
+
+    def test_fragmented_event_marker_never_leaks_metadata(self) -> None:
+        self.assertEqual(
+            list(split_clauses(
+                ["[[vess:amu", "sed|chuckle]] That's good."],
+                PERFORMANCES,
+            )),
+            [SpeechClause("That's good.", PerformanceCue("amused", 0.5, "chuckle"))],
+        )
+
+    def test_event_is_not_repeated_across_comma_split_clauses(self) -> None:
+        prefix = "A" * 70
+        middle = "B" * 70
+        clauses = list(split_clauses(
+            [f"[[vess:amused|chuckle]] {prefix}, {middle}, and finish."],
+            PERFORMANCES,
+        ))
+        self.assertEqual(clauses[0].performance.event, "chuckle")
+        self.assertTrue(all(clause.performance.event is None for clause in clauses[1:]))
+
     def test_prompt_puts_grounded_identity_and_history_before_current_request(self) -> None:
         config = {
             "personas": {"friendly": "Warm and casual."},
@@ -279,6 +318,20 @@ class LlmTests(unittest.TestCase):
         for label in PERFORMANCES:
             self.assertIn(f"[[vess:{label}]]", prompt)
         self.assertIn("Response format:", prompt)
+
+    def test_prompt_requests_direct_wording_and_optional_events(self) -> None:
+        prompt = build_prompt(
+            {"personas": {"friendly": "Warm."}},
+            {"sad": {"prompt": "You're deflated."}},
+            State(mood="sad"),
+            "I had a rough day",
+            performances=PERFORMANCES,
+        )
+        self.assertIn("Use contractions and direct, specific phrasing", prompt)
+        self.assertIn("Do not add empty enthusiasm", prompt)
+        self.assertIn("at most one optional event", prompt)
+        self.assertIn("[[vess:amused|chuckle]]", prompt)
+        self.assertIn("Mood: sad", prompt)
 
     def test_prompt_marks_interrupted_history_without_treating_partial_clause_as_heard(self) -> None:
         config = {

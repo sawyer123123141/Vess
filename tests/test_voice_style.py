@@ -110,6 +110,27 @@ class VoiceStyleResolverTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             style.temperature = 0.9  # type: ignore[misc]
 
+    def test_only_expression_allowed_event_becomes_a_turbo_tag(self) -> None:
+        performances = load_performance_definitions({
+            "neutral": {},
+            "amused": {"voice": {"events": ["chuckle"]}},
+        })
+        resolver = VoiceStyleResolver(MOODS, performances)
+
+        self.assertEqual(
+            resolver.resolve(
+                "neutral",
+                PerformanceCue("amused", 0.5, "chuckle"),
+            ).event_tag,
+            "[chuckle]",
+        )
+        self.assertIsNone(
+            resolver.resolve(
+                "neutral",
+                PerformanceCue("amused", 0.5, "laugh"),
+            ).event_tag
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

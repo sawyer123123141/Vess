@@ -9,10 +9,7 @@ import numpy as np
 
 from output.tts.base import SynthesisCancelled, SynthesisResult
 from performance import PerformanceCue
-from voice_style import NEUTRAL_VOCAL_STYLE, VocalStyle
-
-
-_PLAYFUL_CHUCKLE_MIN_INTENSITY = 0.60
+from voice_style import NEUTRAL_VOCAL_STYLE, VocalStyle, is_turbo_event_tag
 
 
 class ChatterboxTurboEngine:
@@ -47,8 +44,8 @@ class ChatterboxTurboEngine:
         style: VocalStyle | None = None,
     ) -> SynthesisResult:
         model = self._get_model()
-        prepared = self._prepare_text(text, performance)
         resolved = style or NEUTRAL_VOCAL_STYLE
+        prepared = self._prepare_text(text, resolved)
         return self._result(model, model.generate(prepared, **resolved.generate_kwargs()))
 
     def synthesize_cancellable(
@@ -93,8 +90,8 @@ class ChatterboxTurboEngine:
                 restored_methods.append((s3gen, method_name, original))
 
         try:
-            prepared = self._prepare_text(text, performance)
             resolved = style or NEUTRAL_VOCAL_STYLE
+            prepared = self._prepare_text(text, resolved)
             waveform = model.generate(prepared, **resolved.generate_kwargs())
             self._raise_if_cancelled(should_cancel)
         finally:
@@ -106,14 +103,10 @@ class ChatterboxTurboEngine:
         return self._result(model, waveform)
 
     @staticmethod
-    def _prepare_text(text: str, performance: PerformanceCue) -> str:
+    def _prepare_text(text: str, style: VocalStyle) -> str:
         """Apply only expressive tokens that are safe enough for live speech."""
-        if (
-            text
-            and performance.expression == "playful"
-            and performance.intensity >= _PLAYFUL_CHUCKLE_MIN_INTENSITY
-        ):
-            return f"{text} [chuckle]"
+        if text and is_turbo_event_tag(style.event_tag):
+            return f"{text} {style.event_tag}"
         return text
 
     @staticmethod

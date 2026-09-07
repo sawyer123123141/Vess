@@ -95,7 +95,7 @@ class ChatterboxTurboEngineTests(unittest.TestCase):
             FakeTurboTTS.model.calls,
             [
                 ("first", DEFAULT_GENERATION),
-                ("second [chuckle]", DEFAULT_GENERATION),
+                ("second", DEFAULT_GENERATION),
             ],
         )
         self.assertEqual(first.sample_rate, 24_000)
