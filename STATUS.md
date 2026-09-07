@@ -2,6 +2,38 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — engine comparison repeated with one consistent voice
+
+The owner found the first blind comparison unusable because it alternated
+between the engines' unrelated built-in speakers; standard Chatterbox sounded
+like an unwanted British male voice. That artifact remains valid for isolated
+performance feasibility but is superseded for subjective review.
+
+The replacement comparison conditions both engines on the same 8.72-second
+reference assembled from prior Turbo audition samples 15, 29, and 48, all of
+which the owner had rated natural or desirable. Three clips fit cleanly under
+the model's ten-second conditioning window; sample 49 was omitted rather than
+cutting it mid-sentence. The reference and every source hash are recorded in:
+
+`artifacts/voice-lab/engine-comparisons/20260907T050748Z-3433429f66094e48b1561d2f638e1093/`
+
+The replacement contains 16/16 valid WAVs, four randomized samples for each of
+happy, sad, annoyed, and curious. All blind names are unique and every WAV frame
+count/sample rate matches its answer-key record. Both isolated workers returned
+zero, no failure artifact or error/traceback line exists, the workers exited,
+and GPU memory returned to ordinary desktop use. Code identity is `a7788f8`;
+the protected config hash remains
+`E9B016B0A8E9ACD9F1CCB39BDBA721DDBD371D3F4423D665F8B45C2B96ADB55D`.
+
+With common reference conditioning, warm synthesis measured 3.420s median for
+standard Chatterbox (3.142-3.749s) and 1.710s median for Turbo
+(1.525-2.320s). Maximum TTS-only CUDA allocation/reservation was 3455/3634MiB
+for standard and 3077/3202MiB for Turbo. These are single comparison-run
+observations. No quality winner, production speed improvement, integrated GPU
+fit, or interruption result is claimed. Owner blind review of the replacement
+`REVIEW.md` is the next gate; the earlier built-in-voice review should be
+discarded.
+
 ## 2026-09-06 — standard Chatterbox feasibility passed; blind review pending
 
 An isolated TTS-only probe established that standard Chatterbox can load and
