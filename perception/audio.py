@@ -201,6 +201,9 @@ class AudioLoop:
         self._utterances: queue.Queue[_QueuedUtterance | None] = queue.Queue(maxsize=1)
         self._stop = threading.Event()
         self._transcriber_failed = threading.Event()
+        self._transcriber_ready = threading.Event()
+        if self._transcribe is not None:
+            self._transcriber_ready.set()
         self._thread: threading.Thread | None = None
         self._transcribe_thread: threading.Thread | None = None
         self._stream: Any = None
@@ -339,6 +342,12 @@ class AudioLoop:
             daemon=True,
         )
         self._thread.start()
+
+    def wait_for_transcriber(self, timeout_seconds: float) -> bool:
+        """Wait until Whisper is usable or its load attempt has failed."""
+        if not self._transcriber_ready.wait(max(0.0, timeout_seconds)):
+            return False
+        return not self._transcriber_failed.is_set() and self._transcribe is not None
 
     def close(self) -> None:
         """Stop capture and wait for the audio workers to exit."""
@@ -612,6 +621,7 @@ class AudioLoop:
             except Exception as error:
                 self._transcriber_failed.set()
                 self._record_audio_error(error)
+                self._transcriber_ready.set()
                 return
             load_finished = time.perf_counter()
             settings = self._config.get("whisper", {})
@@ -624,6 +634,7 @@ class AudioLoop:
             }
             self._state.update_debug(**payload)
             self._state.record_debug("whisper_ready", **payload)
+            self._transcriber_ready.set()
 
         while True:
             item = self._utterances.get()

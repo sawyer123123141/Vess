@@ -295,10 +295,15 @@ def _start_voice_runtime(runtime: VoiceRuntime) -> None:
     """Load Whisper before background TTS prewarm can contend for the GPU."""
     runtime.voice.start()
     runtime.conversation.start()
+    audio_started = False
     try:
         runtime.audio.start()
+        audio_started = True
     except RuntimeError as error:
         print(f"voice input off: {error}")
+    if audio_started and not runtime.audio.wait_for_transcriber(timeout_seconds=120.0):
+        print("tts prewarm deferred: transcription backend was not ready")
+        return
     runtime.voice.prepare_acknowledgement()
 
 

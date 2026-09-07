@@ -96,11 +96,7 @@ class WhisperRuntimeTests(unittest.TestCase):
             with patch("perception.audio.time.perf_counter", side_effect=[20.0, 20.125]):
                 worker = threading.Thread(target=loop._run_transcription, daemon=True)
                 worker.start()
-                self.assertTrue(
-                    _wait_until(
-                        lambda: "whisper_load_ms" in state.debug_snapshot()["values"]
-                    )
-                )
+                self.assertTrue(loop.wait_for_transcriber(timeout_seconds=0.5))
                 loop._utterances.put(None)
                 worker.join(timeout=1.0)
 
@@ -110,6 +106,26 @@ class WhisperRuntimeTests(unittest.TestCase):
         self.assertEqual(values["whisper_compute_type"], "int8_float16")
         self.assertEqual(values["whisper_device_index"], 0)
         self.assertEqual(values["whisper_load_ms"], 125.0)
+
+    def test_transcription_failure_unblocks_readiness_wait(self) -> None:
+        state = State()
+        loop = AudioLoop(
+            {"audio": {"sample_rate": 16_000}},
+            state,
+            RecordingLog(),
+            lambda _: None,
+        )
+
+        with patch(
+            "perception.audio._make_transcriber",
+            side_effect=RuntimeError("load failed"),
+        ):
+            worker = threading.Thread(target=loop._run_transcription, daemon=True)
+            worker.start()
+            self.assertFalse(loop.wait_for_transcriber(timeout_seconds=0.5))
+            worker.join(timeout=1.0)
+
+        self.assertFalse(worker.is_alive())
 
 
 class RecordingLog:

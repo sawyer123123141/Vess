@@ -15,9 +15,9 @@ sigh plus a 240ms pause is used only on the first clause after a committed
 barge-in that the mood classifier marks annoyed; ordinary annoyed replies and
 later clauses do not sigh. Debug telemetry now records the resolved reference,
 prelude, exaggeration, and CFG values. Startup sequencing was also changed so
-Whisper finishes loading before the background TTS acknowledgement prewarm,
-avoiding the previously observed simultaneous cold GPU loads. That startup
-change still needs a real `main.py` timing check.
+Whisper readiness is explicitly awaited before the background TTS
+acknowledgement prewarm. A failed load or 120-second readiness timeout skips
+the prewarm instead of starting another GPU load.
 
 Focused voice, coordinator, LLM, interruption, factory, audio, Voice Lab, and
 startup-order tests pass 165/165. A real RTX 3070 integrated smoke completed
@@ -44,6 +44,14 @@ The annoyed reference and sigh have now passed technical integration, cleanup,
 and interruption checks. Their live sound and slower sigh timing still require
 one short owner review. The 211MiB GPU margin remains too small for robust
 acceptance, and full hardware acceptance remains pending.
+
+A subsequent real `main.py` preview verified the startup barrier. Whisper
+reported ready after 4.582s; only then did the standard-Chatterbox prewarm run,
+reporting `tts_prepared` 25.379s later with no TTS error. This is a single-run
+sequencing check, not a general startup benchmark, but it avoids the earlier
+invalid concurrent-load condition that produced a 62.697s Whisper load. A
+post-fix focused run passed 167 audio, voice, interruption, and Voice Lab tests;
+the two `main.py` readiness-order tests also passed separately.
 
 ## 2026-09-07 — standard Chatterbox candidate passes bounded integrated smoke
 

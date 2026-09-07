@@ -21,15 +21,46 @@ class MainTests(unittest.TestCase):
             conversation=SimpleNamespace(
                 start=lambda: calls.append("conversation.start"),
             ),
-            audio=SimpleNamespace(start=lambda: calls.append("audio.start")),
+            audio=SimpleNamespace(
+                start=lambda: calls.append("audio.start"),
+                wait_for_transcriber=lambda timeout_seconds: (
+                    calls.append(("audio.wait", timeout_seconds)) or True
+                ),
+            ),
         )
 
         main._start_voice_runtime(runtime)
 
         self.assertEqual(
             calls,
-            ["voice.start", "conversation.start", "audio.start", "voice.prepare"],
+            [
+                "voice.start",
+                "conversation.start",
+                "audio.start",
+                ("audio.wait", 120.0),
+                "voice.prepare",
+            ],
         )
+
+    def test_voice_runtime_skips_prewarm_when_whisper_is_not_ready(self) -> None:
+        calls: list[str] = []
+        runtime = SimpleNamespace(
+            voice=SimpleNamespace(
+                start=lambda: calls.append("voice.start"),
+                prepare_acknowledgement=lambda: calls.append("voice.prepare"),
+            ),
+            conversation=SimpleNamespace(
+                start=lambda: calls.append("conversation.start"),
+            ),
+            audio=SimpleNamespace(
+                start=lambda: calls.append("audio.start"),
+                wait_for_transcriber=lambda timeout_seconds: False,
+            ),
+        )
+
+        main._start_voice_runtime(runtime)
+
+        self.assertNotIn("voice.prepare", calls)
 
     def test_default_display_fans_frames_to_the_browser_target(self) -> None:
         build_display = getattr(main, "_build_display", None)
