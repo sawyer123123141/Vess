@@ -2,6 +2,38 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — Chinese speech drift blocked; Turbo emotion approach rejected
+
+The latest live debug proves that the unexpected Chinese originated in Qwen's
+generated reply rather than in speech synthesis. Generation 2 produced the
+mixed clause `Share the喜悦吧！`; generation 3 produced a fully Chinese response,
+and those exact strings then appeared in `tts_started`. Vess now explicitly
+prompts for English-only replies. A runtime boundary also rejects any generated
+clause containing CJK characters before it reaches delivery memory or TTS. A
+rejected first clause becomes the neutral recovery `Sorry, that came out
+wrong.`; a rejected later clause is dropped after already-valid English speech.
+The rejection is recorded as `non_english_clause_rejected` without copying the
+bad text into the event.
+
+The same log confirms that the current-turn mood-ordering fix is working: sad,
+happy, and annoyed classifications were committed before their corresponding
+replies. It also confirms that the expressive voice result remains inadequate.
+The emotionally loaded live clauses were tagged `neutral`, and Chatterbox Turbo
+received the intended mood sampling values but did not produce an audible mood
+change for the owner. Installed Turbo source treats `exaggeration`, `cfg_weight`,
+and `min_p` as unsupported; changing temperature/top-p/top-k/repetition alone is
+therefore not a dependable emotion system. Faces were accepted and remain
+unchanged.
+
+Verification: the exact fully Chinese and mixed English/Chinese regressions
+failed before the guard and pass afterward. All 68 focused LLM, freshness,
+interruption, proactive, voice-style, voice, and expressive-TTS tests pass. The
+full suite and hardware models were not run. The next voice experiment should
+be a small blind A/B between the current Turbo baseline and an engine/reference
+path with explicit expressive control. It must measure emotional separation,
+warm/cold synthesis latency, interruption behavior, and peak VRAM on the RTX
+3070 before any production engine change or performance claim.
+
 ## 2026-09-06 — current-turn voice mood lag fixed; owner retest pending
 
 The owner accepted the live face designs but reported that the voice did not

@@ -30,6 +30,7 @@ _IDENTITY_PROMPT = (
     "fabricated human experiences are not. Use contractions and direct, specific phrasing. "
     "For factual questions, state the accurate cause or mechanism first; use imagery only "
     "when it clarifies the explanation. "
+    "Respond only in English. Never mix writing systems in one reply. "
     "Do not add empty enthusiasm, canned acknowledgements, repeated restatements, or an "
     "automatic closing question. Avoid stock lines such as 'Absolutely!', 'Ready for more "
     "fun!', and 'How can I help?' unless those exact words genuinely fit the exchange. Let "
@@ -47,12 +48,23 @@ _STRONG_BOUNDARIES = ".!?\n"
 _INTERRUPTED_HISTORY_WARNING = (
     "Vess had started another clause but was interrupted; do not assume the user heard all of it."
 )
+_LANGUAGE_FALLBACK = "Sorry, that came out wrong."
 
 
 @dataclass(frozen=True)
 class SpeechClause:
     text: str
     performance: PerformanceCue
+
+
+def _contains_cjk_text(text: str) -> bool:
+    """Return whether text contains scripts unsupported by Vess's English voice."""
+    return any(
+        "\u3400" <= char <= "\u4dbf"
+        or "\u4e00" <= char <= "\u9fff"
+        or "\uf900" <= char <= "\ufaff"
+        for char in text
+    )
 
 
 def build_prompt(
@@ -641,6 +653,15 @@ class ConversationWorker:
                         generation_id=generation_id,
                     )
                     return
+                if _contains_cjk_text(clause.text):
+                    self._state.record_debug(
+                        "non_english_clause_rejected",
+                        generation_id=generation_id,
+                        script="cjk",
+                    )
+                    if not first_clause:
+                        continue
+                    clause = SpeechClause(_LANGUAGE_FALLBACK, PerformanceCue())
                 with self._state.locked():
                     self._state.thinking = False
                 if first_clause:

@@ -356,6 +356,17 @@ class LlmTests(unittest.TestCase):
 
         self.assertIn("For factual questions, state the accurate cause or mechanism first", prompt)
 
+    def test_prompt_keeps_spoken_replies_in_english(self) -> None:
+        prompt = build_prompt(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            State(),
+            "This is getting frustrating",
+            performances=PERFORMANCES,
+        )
+
+        self.assertIn("Respond only in English", prompt)
+
     def test_prompt_marks_interrupted_history_without_treating_partial_clause_as_heard(self) -> None:
         config = {
             "personas": {"friendly": "Warm and casual."},
@@ -594,6 +605,70 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(voice.clauses, [("First, then second.", "thoughtful")])
         self.assertIn(
             "mood_classification_error",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_cjk_first_clause_is_never_sent_to_english_tts(self) -> None:
+        class ChineseReplyClient(FakeClient):
+            def stream(self, prompt, config):
+                return ["我能理解这种感觉。"]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            ChineseReplyClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("This is getting frustrating")
+        worker.close()
+
+        self.assertEqual(voice.clauses, [("Sorry, that came out wrong.", "neutral")])
+        self.assertEqual(
+            [turn.assistant for turn in state.conversation_turns],
+            ["Sorry, that came out wrong."],
+        )
+        self.assertIn(
+            "non_english_clause_rejected",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_cjk_later_clause_is_dropped_after_valid_english_speech(self) -> None:
+        class MixedReplyClient(FakeClient):
+            def stream(self, prompt, config):
+                return ["That's fantastic! Share the喜悦吧！"]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            MixedReplyClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("I just got amazing news")
+        worker.close()
+
+        self.assertEqual(voice.clauses, [("That's fantastic!", "neutral")])
+        self.assertEqual(
+            [turn.assistant for turn in state.conversation_turns],
+            ["That's fantastic!"],
+        )
+        self.assertIn(
+            "non_english_clause_rejected",
             [event["event"] for event in state.debug_snapshot()["events"]],
         )
 
