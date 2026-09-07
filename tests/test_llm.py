@@ -581,6 +581,38 @@ class LlmTests(unittest.TestCase):
         self.assertIn("Mood: annoyed", client.prompt)
         self.assertEqual(voice.moods, ["annoyed"])
 
+    def test_annoyed_barge_in_adds_one_sigh_to_the_first_clause(self) -> None:
+        class TwoClauseClient(FakeClient):
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                return [
+                    "[[vess:thoughtful]] First annoyed sentence. "
+                    "[[vess:thoughtful]] Second annoyed sentence."
+                ]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "annoyed": {"decay": 400}},
+            state,
+            RecordingLog(),
+            TwoClauseClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit_with_timing(
+            "Actually, stop and keep it short.",
+            {"barge_in_committed": True},
+        )
+        worker.close()
+
+        self.assertEqual(state.mood, "annoyed")
+        self.assertEqual(len(voice.cues), 2)
+        self.assertEqual(voice.cues[0].event, "sigh")
+        self.assertTrue(all(cue.event is None for cue in voice.cues[1:]))
+
     def test_mood_classification_failure_does_not_block_the_reply(self) -> None:
         class MoodFailureClient(FakeClient):
             def classify_mood(self, transcript, mood_names, config):
@@ -695,6 +727,7 @@ class FakeClient:
 class RecordingVoice:
     def __init__(self) -> None:
         self.clauses: list[tuple[str, str]] = []
+        self.cues: list[PerformanceCue] = []
         self.generated: list[tuple[int, str]] = []
         self.finished_generations: list[int] = []
         self.delivery_callback = None
@@ -710,6 +743,7 @@ class RecordingVoice:
     ) -> None:
         cue = performance or PerformanceCue()
         self.clauses.append((text, cue.expression))
+        self.cues.append(cue)
         if generation_id is not None:
             self.generated.append((generation_id, text))
             if self.delivery_callback is not None:

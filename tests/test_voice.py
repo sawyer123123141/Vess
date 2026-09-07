@@ -146,6 +146,46 @@ class VoiceOutputTests(unittest.TestCase):
         self.assertEqual(played_rates, [16_000])
         self.assertEqual(engine.calls, [("hello", cue)])
 
+    def test_debug_records_standard_chatterbox_delivery_controls(self) -> None:
+        state = State(mood="annoyed")
+        voice = VoiceOutput(
+            CONFIG,
+            state,
+            RecordingLog(),
+            engine=FakeTTSEngine(),
+            play=lambda audio, sample_rate: None,
+            style_resolver=VoiceStyleResolver(
+                {
+                    "annoyed": {
+                        "voice": {
+                            "exaggeration": 0.75,
+                            "cfg_weight": 0.3,
+                            "reference_audio": "annoyed.wav",
+                            "interruption_prelude_audio": "sigh.wav",
+                        }
+                    }
+                },
+                {"thoughtful": {"voice": {}}},
+            ),
+        )
+
+        voice.start()
+        voice.enqueue(
+            "Fine.",
+            performance=PerformanceCue("thoughtful", 0.55, "sigh"),
+        )
+        voice.close()
+
+        started = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "tts_started"
+        )
+        self.assertEqual(started["exaggeration"], 0.75)
+        self.assertEqual(started["cfg_weight"], 0.3)
+        self.assertEqual(started["reference_audio"], "annoyed.wav")
+        self.assertEqual(started["prelude_audio"], "sigh.wav")
+
     def test_cached_acknowledgement_preserves_engine_sample_rate(self) -> None:
         played_rates: list[int] = []
         engine = FakeTTSEngine(

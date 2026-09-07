@@ -1,0 +1,34 @@
+{
+  "kind": "vess_annoyed_voice_assets",
+  "reference": {
+    "file": "vess-annoyed-reference.wav",
+    "sha256": "5115DD887DB1A2F4867AEC660C4CC8AC1BE91CA5A2E26D71A1EAEF9353D639AF",
+    "source_comparison": "C:\\Users\\sawye\\Vess\\artifacts\\voice-lab\\annoyed-reference-comparisons\\20260907T165404Z-3c7c5d931df14be4806526bdb7cd02a6",
+    "source_sha256": "5115DD887DB1A2F4867AEC660C4CC8AC1BE91CA5A2E26D71A1EAEF9353D639AF",
+    "construction": "sample-008 0.0-2.5s, 160ms silence, sample-050 0.0-2.96s",
+    "source_samples": [
+      {
+        "sample": "sample-008.wav",
+        "sha256": "4C74058EADC2A86C52A9C3B98703C7828941D9DFF2B5F53AE2F6A12606ED63F2",
+        "slice_seconds": [0.0, 2.5]
+      },
+      {
+        "sample": "sample-050.wav",
+        "sha256": "F4F85872934843F1E4404EAE61BB32D62AB0B81E0C84611D56FE5095C96A4DB1",
+        "slice_seconds": [0.0, 2.96]
+      }
+    ],
+    "owner_review": "Both source deliveries were rated dry and natural; comparison C was preferred for annoyance."
+  },
+  "sigh": {
+    "file": "vess-annoyed-sigh.wav",
+    "sha256": "60356B36A2B00E82699C583686ED9441838341279AC95552A47DC068C4BA70AE",
+    "source_sha256": "9F4647CC5D56F57328F1213C5782E277E4DBCA82A98D1E5AE561948111A91752",
+    "original_sample": "sample-047.wav",
+    "original_sample_sha256": "10D42F909BF68F9B96258F447239513A67469F1CCA700E791518E1690BE480D4",
+    "original_slice_seconds": [5.28, 5.72],
+    "time_stretch_rate": 0.75,
+    "trailing_pause_ms": 240,
+    "owner_review": "Comparison D was preferred but its original sigh transition felt too fast."
+  }
+}

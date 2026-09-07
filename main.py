@@ -291,6 +291,17 @@ def _expire_mood(state: State, event_log: object, now: float) -> None:
     event_log.append("mood_changed", {"from": previous_mood, "to": "neutral"})
 
 
+def _start_voice_runtime(runtime: VoiceRuntime) -> None:
+    """Load Whisper before background TTS prewarm can contend for the GPU."""
+    runtime.voice.start()
+    runtime.conversation.start()
+    try:
+        runtime.audio.start()
+    except RuntimeError as error:
+        print(f"voice input off: {error}")
+    runtime.voice.prepare_acknowledgement()
+
+
 def main() -> None:
     config = _load("config.json")
     moods = _load("moods.json")
@@ -343,13 +354,7 @@ def main() -> None:
                 daemon=True,
             ).start()
 
-    runtime.voice.start()
-    runtime.voice.prepare_acknowledgement()
-    runtime.conversation.start()
-    try:
-        runtime.audio.start()
-    except RuntimeError as error:
-        print(f"voice input off: {error}")
+    _start_voice_runtime(runtime)
 
     runtime.triggers = _build_trigger_worker(
         config,

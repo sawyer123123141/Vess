@@ -40,7 +40,7 @@
     "prompt": "You're mildly irritated.",
     "decay": 400,
     "movement": { "hold": 0.45, "spread": 0.7, "ease": 0.75, "bob": 0.8 },
-    "voice": {"temperature": 0.72, "top_p": 0.88, "top_k": 500, "repetition_penalty": 1.32, "exaggeration": 0.60, "cfg_weight": 0.40}
+    "voice": {"temperature": 0.72, "top_p": 0.88, "top_k": 500, "repetition_penalty": 1.32, "exaggeration": 0.75, "cfg_weight": 0.30, "reference_audio": "assets/voice/vess-annoyed-reference.wav", "interruption_prelude_audio": "assets/voice/vess-annoyed-sigh.wav"}
   },
   "curious": {
     "color": [160, 140, 255],

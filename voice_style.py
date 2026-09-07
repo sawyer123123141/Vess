@@ -18,6 +18,8 @@ class VocalStyle:
     event_tag: str | None = None
     exaggeration: float = 0.5
     cfg_weight: float = 0.5
+    reference_audio: str | None = None
+    prelude_audio: str | None = None
 
     def generate_kwargs(self) -> dict[str, float | int]:
         """Return the sampling controls supported by Chatterbox Turbo."""
@@ -106,6 +108,12 @@ class VoiceStyleResolver:
                 0.2,
                 0.7,
             ), 6),
+            reference_audio=base.reference_audio,
+            prelude_audio=(
+                base.prelude_audio
+                if requested_event == "sigh"
+                else None
+            ),
         )
 
 
@@ -167,6 +175,8 @@ def _validated_mood_profiles(
                 0.2,
                 0.7,
             ),
+            reference_audio=_optional_text(voice.get("reference_audio")),
+            prelude_audio=_optional_text(voice.get("interruption_prelude_audio")),
         )
     profiles.setdefault("neutral", NEUTRAL_VOCAL_STYLE)
     return profiles
@@ -216,6 +226,13 @@ def _finite(value: object, default: float) -> float:
     except (TypeError, ValueError):
         return float(default)
     return number if math.isfinite(number) else float(default)
+
+
+def _optional_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    clean = value.strip()
+    return clean or None
 
 
 def _clamp(value: float, low: float, high: float) -> float:

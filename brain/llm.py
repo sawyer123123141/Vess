@@ -642,6 +642,11 @@ class ConversationWorker:
                 performances=self._performances,
                 durable_memory=self._durable_memory,
             )
+            with self._request_lock:
+                request_timing = self._latency_by_generation.get(generation_id, {})
+                annoyed_barge_in = bool(request_timing.get("barge_in_committed"))
+            with self._state.locked():
+                annoyed_barge_in = annoyed_barge_in and self._state.mood == "annoyed"
             first_clause = True
             for clause in split_clauses(
                 self._client.stream(prompt, self._config),
@@ -662,6 +667,11 @@ class ConversationWorker:
                     if not first_clause:
                         continue
                     clause = SpeechClause(_LANGUAGE_FALLBACK, PerformanceCue())
+                if first_clause and annoyed_barge_in:
+                    clause = replace(
+                        clause,
+                        performance=replace(clause.performance, event="sigh"),
+                    )
                 with self._state.locked():
                     self._state.thinking = False
                 if first_clause:

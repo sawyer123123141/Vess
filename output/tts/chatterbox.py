@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+import wave
 
 import numpy as np
 
@@ -32,6 +33,8 @@ class ChatterboxEngine:
             reference_path = _ROOT / reference_path
         self._reference_audio = str(reference_path.resolve())
         self._model: Any | None = None
+        self._conditionals_by_reference: dict[str, object] = {}
+        self._prelude_cache: dict[str, tuple[np.ndarray, int]] = {}
 
     def _get_model(self) -> Any:
         if self._model is None:
@@ -47,6 +50,7 @@ class ChatterboxEngine:
                 self._reference_audio,
                 exaggeration=NEUTRAL_VOCAL_STYLE.exaggeration,
             )
+            self._conditionals_by_reference[self._reference_audio] = self._model.conds
         return self._model
 
     def synthesize(
@@ -58,10 +62,12 @@ class ChatterboxEngine:
     ) -> SynthesisResult:
         model = self._get_model()
         resolved = style or NEUTRAL_VOCAL_STYLE
-        return self._result(
+        self._select_reference(model, resolved.reference_audio)
+        result = self._result(
             model,
             model.generate(text, **resolved.chatterbox_generate_kwargs()),
         )
+        return self._prepend_prelude(result, resolved.prelude_audio)
 
     def synthesize_cancellable(
         self,
@@ -74,6 +80,9 @@ class ChatterboxEngine:
         """Abort obsolete standard-Chatterbox work at safe model boundaries."""
         self._raise_if_cancelled(should_cancel)
         model = self._get_model()
+        resolved = style or NEUTRAL_VOCAL_STYLE
+        self._select_reference(model, resolved.reference_audio)
+        self._raise_if_cancelled(should_cancel)
         transformer = getattr(getattr(model, "t3", None), "tfmr", None)
         hook_handle = None
         restored_methods: list[tuple[object, str, object]] = []
@@ -103,7 +112,6 @@ class ChatterboxEngine:
                 restored_methods.append((s3gen, method_name, original))
 
         try:
-            resolved = style or NEUTRAL_VOCAL_STYLE
             waveform = model.generate(text, **resolved.chatterbox_generate_kwargs())
             self._raise_if_cancelled(should_cancel)
         finally:
@@ -112,7 +120,61 @@ class ChatterboxEngine:
             for owner, method_name, original in restored_methods:
                 setattr(owner, method_name, original)
 
-        return self._result(model, waveform)
+        return self._prepend_prelude(
+            self._result(model, waveform),
+            resolved.prelude_audio,
+        )
+
+    def _select_reference(self, model: Any, reference: str | None) -> None:
+        path = self._resolve_path(reference) if reference else self._reference_audio
+        conditionals = self._conditionals_by_reference.get(path)
+        if conditionals is None:
+            model.prepare_conditionals(
+                path,
+                exaggeration=NEUTRAL_VOCAL_STYLE.exaggeration,
+            )
+            conditionals = model.conds
+            self._conditionals_by_reference[path] = conditionals
+        model.conds = conditionals
+
+    def _prepend_prelude(
+        self,
+        result: SynthesisResult,
+        prelude: str | None,
+    ) -> SynthesisResult:
+        if not prelude:
+            return result
+        path = self._resolve_path(prelude)
+        cached = self._prelude_cache.get(path)
+        if cached is None:
+            cached = self._read_pcm16_mono(path)
+            self._prelude_cache[path] = cached
+        audio, sample_rate = cached
+        if sample_rate != result.sample_rate:
+            raise ValueError(
+                "standard Chatterbox prelude sample rate must match synthesized audio"
+            )
+        return SynthesisResult(
+            np.concatenate((audio, result.audio)).astype(np.float32, copy=False),
+            result.sample_rate,
+        )
+
+    @staticmethod
+    def _resolve_path(path: str) -> str:
+        resolved = Path(path).expanduser()
+        if not resolved.is_absolute():
+            resolved = _ROOT / resolved
+        return str(resolved.resolve())
+
+    @staticmethod
+    def _read_pcm16_mono(path: str) -> tuple[np.ndarray, int]:
+        with wave.open(path, "rb") as source:
+            if source.getnchannels() != 1 or source.getsampwidth() != 2:
+                raise ValueError("standard Chatterbox prelude must be mono PCM16 WAV")
+            sample_rate = source.getframerate()
+            frames = source.readframes(source.getnframes())
+        audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+        return audio, sample_rate
 
     @staticmethod
     def _raise_if_cancelled(should_cancel: Callable[[], bool]) -> None:

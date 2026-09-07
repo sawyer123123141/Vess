@@ -1,6 +1,7 @@
 """Runtime wiring for Vess targets."""
 
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -10,6 +11,26 @@ from state import State
 
 
 class MainTests(unittest.TestCase):
+    def test_voice_runtime_loads_whisper_before_tts_prewarm(self) -> None:
+        calls: list[str] = []
+        runtime = SimpleNamespace(
+            voice=SimpleNamespace(
+                start=lambda: calls.append("voice.start"),
+                prepare_acknowledgement=lambda: calls.append("voice.prepare"),
+            ),
+            conversation=SimpleNamespace(
+                start=lambda: calls.append("conversation.start"),
+            ),
+            audio=SimpleNamespace(start=lambda: calls.append("audio.start")),
+        )
+
+        main._start_voice_runtime(runtime)
+
+        self.assertEqual(
+            calls,
+            ["voice.start", "conversation.start", "audio.start", "voice.prepare"],
+        )
+
     def test_default_display_fans_frames_to_the_browser_target(self) -> None:
         build_display = getattr(main, "_build_display", None)
         self.assertIsNotNone(build_display, "display target builder is missing")
@@ -55,7 +76,7 @@ class MainTests(unittest.TestCase):
                 "neutral": (0.5, 0.5),
                 "happy": (0.7, 0.3),
                 "sad": (0.5, 0.5),
-                "annoyed": (0.6, 0.4),
+                "annoyed": (0.75, 0.3),
                 "curious": (0.6, 0.4),
             },
         )

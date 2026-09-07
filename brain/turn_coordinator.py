@@ -165,7 +165,9 @@ class TurnCoordinator:
         cancelled = self._conversation.cancel_generation(generation_id, "barge_in")
         self._voice.commit_interruption(generation_id)
         if timing is not None and self._timed_transcript_submit is not None:
-            self._timed_transcript_submit(clean_text, timing)
+            submission_timing = dict(timing)
+            submission_timing["barge_in_committed"] = True
+            self._timed_transcript_submit(clean_text, submission_timing)
         else:
             self._transcript_submit(clean_text)
         payload = {

@@ -400,6 +400,10 @@ class VoiceOutput:
             "top_p": style.top_p,
             "top_k": style.top_k,
             "repetition_penalty": style.repetition_penalty,
+            "exaggeration": style.exaggeration,
+            "cfg_weight": style.cfg_weight,
+            "reference_audio": style.reference_audio,
+            "prelude_audio": style.prelude_audio,
         }
         self._state.record_debug("tts_started", text=text, **style_payload)
         synthesis_started = time.perf_counter()

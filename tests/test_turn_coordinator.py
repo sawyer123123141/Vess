@@ -126,14 +126,18 @@ class TurnCoordinatorTests(unittest.TestCase):
         timing = {"speech_ended_at": 12.5, "endpoint_wait_ms": 450.0}
         coordinator.on_transcript("wait", timing=timing)
 
+        submitted_timing = dict(timing)
+        submitted_timing["barge_in_committed"] = True
+
         self.assertEqual(
             effects[-3:],
             [
                 ("cancel", 7, "barge_in"),
                 ("commit", 7),
-                ("timed_submit", "wait", timing),
+                ("timed_submit", "wait", submitted_timing),
             ],
         )
+        self.assertNotIn("barge_in_committed", timing)
         self.assertFalse(state.listening)
         self.assertTrue(timers.timers[0].cancelled)
         self.assertTrue(timers.timers[1].cancelled)

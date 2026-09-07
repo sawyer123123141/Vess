@@ -56,6 +56,14 @@ class VoiceStyleResolverTests(unittest.TestCase):
             "neutral": {"voice": {}},
             "happy": {"voice": {"exaggeration": 0.7, "cfg_weight": 0.3}},
             "sad": {"voice": {"exaggeration": 0.5, "cfg_weight": 0.5}},
+            "annoyed": {
+                "voice": {
+                    "exaggeration": 0.75,
+                    "cfg_weight": 0.3,
+                    "reference_audio": "assets/voice/vess-annoyed-reference.wav",
+                    "interruption_prelude_audio": "assets/voice/vess-annoyed-sigh.wav",
+                }
+            },
         }
         performances = load_performance_definitions({
             "neutral": {},
@@ -76,6 +84,7 @@ class VoiceStyleResolverTests(unittest.TestCase):
 
         happy = resolver.resolve("happy", PerformanceCue("playful", 0.5))
         sad = resolver.resolve("sad", PerformanceCue("sympathetic", 1.0))
+        annoyed = resolver.resolve("annoyed", PerformanceCue("thoughtful", 0.55, "sigh"))
 
         self.assertEqual(happy.exaggeration, 0.775)
         self.assertEqual(happy.cfg_weight, 0.25)
@@ -85,6 +94,11 @@ class VoiceStyleResolverTests(unittest.TestCase):
         )
         self.assertEqual(sad.exaggeration, 0.5)
         self.assertEqual(sad.cfg_weight, 0.5)
+        self.assertEqual(annoyed.reference_audio, "assets/voice/vess-annoyed-reference.wav")
+        self.assertEqual(
+            annoyed.prelude_audio,
+            "assets/voice/vess-annoyed-sigh.wav",
+        )
 
     def test_standard_chatterbox_controls_reject_invalid_values_and_cap_theatricality(self) -> None:
         moods = {

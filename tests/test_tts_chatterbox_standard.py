@@ -1,8 +1,10 @@
 """Structural tests for the lazy standard Chatterbox adapter."""
 
 import sys
+import tempfile
 import types
 import unittest
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,13 +68,17 @@ class FakeModel:
         self.t3 = SimpleNamespace(tfmr=FakeTransformer())
         self.s3gen = FakeS3Gen()
         self.conditioning_calls = []
+        self.conds = None
         self.calls = []
+        self.call_references = []
 
     def prepare_conditionals(self, path, exaggeration=0.5):
         self.conditioning_calls.append((path, exaggeration))
+        self.conds = SimpleNamespace(reference=path)
 
     def generate(self, text, **kwargs):
         self.calls.append((text, kwargs))
+        self.call_references.append(self.conds.reference)
         for _ in range(10):
             self.t3.tfmr.step()
         self.s3gen.flow_inference()
@@ -148,6 +154,44 @@ class ChatterboxEngineTests(unittest.TestCase):
         self.assertEqual(first.sample_rate, 24_000)
         self.assertEqual(first.audio.dtype, np.float32)
         self.assertEqual(first.audio.ndim, 1)
+
+    def test_mood_reference_is_conditioned_once_and_reused_when_switching(self):
+        with patch.dict(sys.modules, fake_modules()):
+            engine = self.make_engine()
+            alternate = VocalStyle(reference_audio="annoyed-reference.wav")
+            engine.synthesize("annoyed", PerformanceCue(), style=alternate)
+            engine.synthesize("neutral", PerformanceCue(), style=VocalStyle())
+            engine.synthesize("annoyed again", PerformanceCue(), style=alternate)
+
+        root = Path(__file__).resolve().parents[1]
+        default = str(root / "vess-reference.wav")
+        annoyed = str(root / "annoyed-reference.wav")
+        self.assertEqual(
+            FakeChatterboxTTS.model.conditioning_calls,
+            [(default, 0.5), (annoyed, 0.5)],
+        )
+        self.assertEqual(
+            FakeChatterboxTTS.model.call_references,
+            [annoyed, default, annoyed],
+        )
+
+    def test_fixed_prelude_audio_is_prepended_without_resynthesis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prelude = Path(directory) / "sigh.wav"
+            with wave.open(str(prelude), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(24_000)
+                wav.writeframes(np.array([8192, 0], dtype="<i2").tobytes())
+
+            with patch.dict(sys.modules, fake_modules()):
+                result = self.make_engine().synthesize(
+                    "annoyed",
+                    PerformanceCue(),
+                    style=VocalStyle(prelude_audio=str(prelude)),
+                )
+
+        np.testing.assert_allclose(result.audio, [0.25, 0.0, 0.1, -0.2], atol=1e-4)
 
     def test_cancellable_synthesis_stops_inside_token_generation_and_restores_hook(self):
         with patch.dict(sys.modules, fake_modules()):
