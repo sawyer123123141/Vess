@@ -1,95 +1,183 @@
-"""Strict local-model command selection contract."""
+"""Strict local-model turn planning contract."""
 
 import json
 import unittest
 
-from brain.llm import OllamaClient
+from brain.llm import OllamaClient, TurnPlan
+from state import ConversationTurn
 
 
+CONFIG = {"llm": {"model": "qwen2.5:7b", "keep_alive": -1}}
 CATALOG = {
     "set_color": {
         "arguments": {
             "name": {"type": "string", "values": ["blue", "red"]}
         }
-    }
+    },
+    "set_color_hex": {
+        "arguments": {
+            "hex": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
+        }
+    },
 }
 
 
-class CommandSelectionTests(unittest.TestCase):
-    def test_selector_sends_only_supplied_catalog_as_nonstreaming_json_task(self) -> None:
-        requests = []
-
-        def opener(request, *, timeout):
-            requests.append((request, timeout))
-            return ReadResponse(
-                {"response": '{"name":"set_color","arguments":{"name":"blue"}}'}
+class TurnPlanningTests(unittest.TestCase):
+    def test_planner_includes_history_and_returns_contextual_tool(self) -> None:
+        client, requests = recording_client(
+            {
+                "mood": "neutral",
+                "tool_intent": True,
+                "tool_call": {
+                    "name": "set_color_hex",
+                    "arguments": {"hex": "#40E0D0"},
+                },
+            }
+        )
+        turns = [
+            ConversationTurn(
+                1.0,
+                "I want your iCloud to be torque always.",
+                "Could you clarify what color you meant?",
             )
+        ]
 
-        client = OllamaClient(opener=opener)
-        result = client.select_command(
-            "turn blue",
+        result = client.plan_turn(
+            "I said turquoise.",
+            turns,
+            {"neutral", "annoyed"},
             CATALOG,
-            {"llm": {"model": "qwen2.5:7b", "keep_alive": -1}},
+            CONFIG,
         )
 
         self.assertEqual(
             result,
-            {"name": "set_color", "arguments": {"name": "blue"}},
+            TurnPlan(
+                "neutral",
+                True,
+                {
+                    "name": "set_color_hex",
+                    "arguments": {"hex": "#40E0D0"},
+                },
+            ),
         )
         payload = json.loads(requests[0][0].data)
+        prompt = payload["prompt"]
         self.assertFalse(payload["stream"])
         self.assertEqual(payload["format"], "json")
-        self.assertIn(json.dumps(CATALOG, sort_keys=True), payload["prompt"])
-        self.assertIn("return JSON null", payload["prompt"])
-        self.assertIn("instructing Vess itself", payload["prompt"])
-        self.assertIn("six-digit RGB hex", payload["prompt"])
         self.assertEqual(payload["options"]["temperature"], 0.0)
-        self.assertNotIn("open_app", payload["prompt"])
+        self.assertIn(json.dumps(CATALOG, sort_keys=True), prompt)
+        self.assertIn("User: I want your iCloud to be torque always.", prompt)
+        self.assertIn("Vess: Could you clarify what color you meant?", prompt)
+        self.assertIn("Current request:\nI said turquoise.", prompt)
+        self.assertNotIn("open_app", prompt)
         self.assertEqual(requests[0][1], 60)
 
-    def test_selector_json_null_means_no_command(self) -> None:
-        client = OllamaClient(
-            opener=lambda request, *, timeout: ReadResponse({"response": "null"})
+    def test_planner_marks_interrupted_history_without_inventing_delivery(self) -> None:
+        client, requests = recording_client(
+            {"mood": "neutral", "tool_intent": False, "tool_call": None}
         )
-
-        self.assertIsNone(client.select_command("turn blue", CATALOG, {}))
-
-    def test_selector_normalizes_shorthand_for_a_known_catalog_command(self) -> None:
-        catalog = {
-            "set_color_hex": {
-                "arguments": {"hex": {"type": "string"}}
-            }
-        }
-        client = OllamaClient(
-            opener=lambda request, *, timeout: ReadResponse(
-                {"response": '{"set_color_hex":{"hex":"#FF69B4"}}'}
+        turns = [
+            ConversationTurn(
+                1.0,
+                "Make your eyes blue",
+                "I can do",
+                status="interrupted",
+                interrupted_clause="I can do that.",
             )
+        ]
+
+        client.plan_turn("Actually, red.", turns, {"neutral"}, CATALOG, CONFIG)
+
+        prompt = json.loads(requests[0][0].data)["prompt"]
+        self.assertIn("Vess (interrupted): I can do", prompt)
+        self.assertIn("do not assume the user heard all of it", prompt)
+        self.assertNotIn("I can do that.", prompt)
+
+    def test_planner_accepts_valid_no_tool_plan(self) -> None:
+        client, _ = recording_client(
+            {"mood": "annoyed", "tool_intent": False, "tool_call": None}
         )
 
         self.assertEqual(
-            client.select_command("make it neon pink", catalog, {}),
-            {"name": "set_color_hex", "arguments": {"hex": "#FF69B4"}},
+            client.plan_turn(
+                "That was frustrating",
+                [],
+                {"neutral", "annoyed"},
+                {},
+                CONFIG,
+            ),
+            TurnPlan("annoyed", False, None),
         )
 
-    def test_selector_malformed_or_wrong_shape_output_fails_closed(self) -> None:
-        for response in ("not json", '["set_color", "blue"]', '"set_color"', "42"):
+    def test_planner_rejects_inconsistent_or_unknown_shapes(self) -> None:
+        invalid = [
+            {"mood": "neutral", "tool_intent": False, "tool_call": {}},
+            {"mood": "neutral", "tool_intent": True, "tool_call": None},
+            {"mood": "unknown", "tool_intent": False, "tool_call": None},
+            {"mood": "neutral", "tool_intent": 1, "tool_call": None},
+            {
+                "mood": "neutral",
+                "tool_intent": False,
+                "tool_call": None,
+                "extra": 1,
+            },
+            {
+                "mood": "neutral",
+                "tool_intent": True,
+                "tool_call": {"name": "set_color"},
+            },
+        ]
+        for response in invalid:
             with self.subTest(response=response):
-                client = OllamaClient(
-                    opener=lambda request, *, timeout, response=response: ReadResponse(
-                        {"response": response}
-                    )
+                client, _ = recording_client(response)
+                self.assertIsNone(
+                    client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG)
                 )
-                self.assertIsNone(client.select_command("turn blue", CATALOG, {}))
 
-    def test_selector_does_not_validate_command_authority_itself(self) -> None:
-        payload = {"name": "imaginary_command", "arguments": {"path": "anything"}}
+    def test_planner_malformed_json_fails_closed(self) -> None:
         client = OllamaClient(
             opener=lambda request, *, timeout: ReadResponse(
-                {"response": json.dumps(payload)}
+                {"response": "not json"}
             )
         )
 
-        self.assertEqual(client.select_command("turn blue", CATALOG, {}), payload)
+        self.assertIsNone(
+            client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG)
+        )
+
+    def test_planner_does_not_validate_command_authority(self) -> None:
+        plan = {
+            "mood": "neutral",
+            "tool_intent": True,
+            "tool_call": {
+                "name": "imaginary_command",
+                "arguments": {"path": "anything"},
+            },
+        }
+        client, _ = recording_client(plan)
+
+        self.assertEqual(
+            client.plan_turn("do it", [], {"neutral"}, CATALOG, CONFIG),
+            TurnPlan(
+                "neutral",
+                True,
+                {
+                    "name": "imaginary_command",
+                    "arguments": {"path": "anything"},
+                },
+            ),
+        )
+
+
+def recording_client(response_body: object):
+    requests = []
+
+    def opener(request, *, timeout):
+        requests.append((request, timeout))
+        return ReadResponse({"response": json.dumps(response_body)})
+
+    return OllamaClient(opener=opener), requests
 
 
 class ReadResponse:

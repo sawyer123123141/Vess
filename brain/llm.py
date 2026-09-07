@@ -58,6 +58,56 @@ class SpeechClause:
     performance: PerformanceCue
 
 
+@dataclass(frozen=True)
+class TurnPlan:
+    mood: str
+    tool_intent: bool
+    tool_call: dict[str, object] | None
+
+
+def _decode_turn_plan(value: object, mood_names: set[str]) -> TurnPlan | None:
+    if not isinstance(value, dict) or set(value) != {
+        "mood",
+        "tool_intent",
+        "tool_call",
+    }:
+        return None
+    mood = value.get("mood")
+    tool_intent = value.get("tool_intent")
+    tool_call = value.get("tool_call")
+    if (
+        not isinstance(mood, str)
+        or mood not in mood_names
+        or type(tool_intent) is not bool
+    ):
+        return None
+    if not tool_intent and tool_call is not None:
+        return None
+    if tool_intent and (
+        not isinstance(tool_call, dict)
+        or set(tool_call) != {"name", "arguments"}
+        or not isinstance(tool_call.get("name"), str)
+        or not isinstance(tool_call.get("arguments"), dict)
+    ):
+        return None
+    return TurnPlan(mood, tool_intent, tool_call)
+
+
+def _planner_history(turns: Iterable[Any]) -> str:
+    lines: list[str] = []
+    for turn in turns:
+        if turn.user:
+            lines.append(f"User: {turn.user}")
+        if turn.status == "interrupted":
+            if turn.assistant:
+                lines.append(f"Vess (interrupted): {turn.assistant}")
+            if turn.interrupted_clause:
+                lines.append(_INTERRUPTED_HISTORY_WARNING)
+        elif turn.assistant:
+            lines.append(f"Vess: {turn.assistant}")
+    return "\n".join(lines)
+
+
 def _contains_cjk_text(text: str) -> bool:
     """Return whether text contains scripts unsupported by Vess's English voice."""
     return any(
@@ -305,6 +355,44 @@ class OllamaClient:
             raise RuntimeError(f"Ollama response stream: {type(error).__name__}: {error}") from error
         finally:
             response.close()
+
+    def plan_turn(
+        self,
+        transcript: str,
+        turns: Iterable[Any],
+        mood_names: set[str],
+        catalog: dict[str, object],
+        config: dict[str, Any],
+    ) -> TurnPlan | None:
+        """Choose the turn mood and at most one proposed registered tool."""
+        history = _planner_history(turns)
+        prompt = (
+            "Plan this Vess turn. Return JSON only, with exactly mood, tool_intent, "
+            "and tool_call. Choose mood from: "
+            + ", ".join(sorted(mood_names))
+            + ". Use tool_intent true only when the user is asking Vess to perform "
+            "an available action, including a correction to a recent action request. "
+            "When false, tool_call must be null. When true, tool_call must contain "
+            "exactly name and arguments. Never invent a command.\n"
+            f"Available catalog: {json.dumps(catalog, sort_keys=True)}\n"
+            f"Recent delivered conversation:\n{history or '(none)'}\n"
+            f"Current request:\n{transcript}"
+        )
+        payload = self._payload(prompt, config, stream=False)
+        payload["format"] = "json"
+        payload["options"]["temperature"] = 0.0
+        response = self._open(payload)
+        try:
+            body = json.loads(response.read())
+        finally:
+            response.close()
+        if "error" in body:
+            raise RuntimeError(str(body["error"]))
+        try:
+            decoded = json.loads(str(body.get("response", "")))
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return _decode_turn_plan(decoded, mood_names)
 
     def classify_mood(
         self,
