@@ -49,6 +49,7 @@ _INTERRUPTED_HISTORY_WARNING = (
     "Vess had started another clause but was interrupted; do not assume the user heard all of it."
 )
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
+_COMMAND_FAILURE = "I couldn't apply that appearance change."
 
 
 @dataclass(frozen=True)
@@ -190,7 +191,7 @@ def split_clauses(
                 break
 
             boundary = pending[end]
-            clean_text = pending[: end + 1].strip()
+            clean_text = _clean_spoken_text(pending[: end + 1])
             pending = pending[end + 1 :]
             if clean_text:
                 emitted_cue = current_cue
@@ -209,10 +210,16 @@ def split_clauses(
 
     if needs_cue:
         pending, current_cue = _finish_performance_prefix(pending, definitions)
-    if pending.strip():
+    clean_pending = _clean_spoken_text(pending)
+    if clean_pending:
         if current_cue.event is not None and event_used:
             current_cue = replace(current_cue, event=None)
-        yield SpeechClause(pending.strip(), current_cue)
+        yield SpeechClause(clean_pending, current_cue)
+
+
+def _clean_spoken_text(text: str) -> str:
+    """Remove formatting markers that should never reach speech synthesis."""
+    return " ".join(text.replace("*", "").split())
 
 
 def _consume_performance_prefix(
@@ -336,12 +343,15 @@ class OllamaClient:
             "either one object with exactly the fields name and arguments, or null. Do not "
             "invent commands, argument fields, shell text, paths, or code. Use listed enum "
             "values exactly. For set_color_hex only, translate a descriptive eye color into "
-            "a matching valid six-digit RGB hex value beginning with #.\n"
+            "a matching valid six-digit RGB hex value beginning with #. For example, use "
+            '{"name":"set_color_hex","arguments":{"hex":"#FF69B4"}} for neon pink. '
+            "Never use a command name as a JSON key.\n"
             f"Available command catalog: {catalog_json}\n"
             f"User utterance: {transcript}"
         )
         payload = self._payload(prompt, config, stream=False)
         payload["format"] = "json"
+        payload["options"]["temperature"] = 0.0
         response = self._open(payload)
         try:
             body = json.loads(response.read())
@@ -353,6 +363,10 @@ class OllamaClient:
             decoded = json.loads(str(body.get("response", "")))
         except (json.JSONDecodeError, TypeError):
             return None
+        if isinstance(decoded, dict) and len(decoded) == 1:
+            command_name, arguments = next(iter(decoded.items()))
+            if command_name in catalog and isinstance(arguments, dict):
+                decoded = {"name": command_name, "arguments": arguments}
         return decoded if isinstance(decoded, dict) else None
 
     def extract_facts(
@@ -750,7 +764,12 @@ class ConversationWorker:
                     generation_id=generation_id,
                     error=str(error),
                 )
-                return False
+                return self._finish_nonexecuted_command(
+                    generation_id,
+                    user_request,
+                    llm_started_at,
+                    reason="selection_error",
+                )
 
             if not self._is_latest(generation_id):
                 self._state.record_debug(
@@ -766,7 +785,12 @@ class ConversationWorker:
                         "command_selection_rejected",
                         generation_id=generation_id,
                     )
-                return False
+                return self._finish_nonexecuted_command(
+                    generation_id,
+                    user_request,
+                    llm_started_at,
+                    reason="selection_rejected",
+                )
 
         try:
             with self._request_lock:
@@ -817,6 +841,49 @@ class ConversationWorker:
         else:
             self._voice.enqueue(
                 result.spoken_response,
+                generation_id=generation_id,
+                performance=PerformanceCue(),
+            )
+        self._delivery.llm_finished(generation_id)
+        self._voice.finish_generation(generation_id)
+        self._state.record_debug("llm_complete", generation_id=generation_id)
+        return True
+
+    def _finish_nonexecuted_command(
+        self,
+        generation_id: int,
+        user_request: str,
+        llm_started_at: float,
+        *,
+        reason: str,
+    ) -> bool:
+        if not self._is_latest(generation_id):
+            self._state.record_debug(
+                "stale_response_cancelled",
+                generation_id=generation_id,
+            )
+            return True
+        payload = {"request": user_request, "reason": reason}
+        self._event_log.append("command_not_executed", payload)
+        self._state.record_debug(
+            "command_not_executed",
+            generation_id=generation_id,
+            **payload,
+        )
+        with self._state.locked():
+            self._state.thinking = False
+        self._record_first_clause_ready(
+            generation_id,
+            _COMMAND_FAILURE,
+            "neutral",
+            llm_started_at,
+        )
+        self._delivery.generated(generation_id, _COMMAND_FAILURE)
+        if self._performances is None:
+            self._voice.enqueue(_COMMAND_FAILURE, generation_id=generation_id)
+        else:
+            self._voice.enqueue(
+                _COMMAND_FAILURE,
                 generation_id=generation_id,
                 performance=PerformanceCue(),
             )

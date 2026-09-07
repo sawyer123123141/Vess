@@ -29,11 +29,27 @@ may choose `set_color_hex`, but the registry accepts only a `#RRGGBB` value and
 converts that value directly to the existing RGB state. A real local Qwen
 selection probe returned `#F400D4` for neon pink and passed registry validation.
 
+The owner's first live review confirmed that named pink and repeated brightness
+commands changed the rendered state. It also exposed three failure paths: a
+joined Whisper form (`hexFF00AA`) missed local parsing, short descriptions such
+as “make it neon pink” missed the candidate gate, and Qwen sometimes returned a
+known command as a shorthand JSON key. Rejected selections then fell through to
+ordinary chat, allowing Vess to claim the change in roleplay text and send
+markdown asterisks into speech synthesis.
+
+The follow-up accepts the observed joined-hex form and common descriptive color
+words, normalizes only known command-key shorthand, and runs selection at zero
+temperature. A command that cannot be validated now reports that it was not
+applied instead of generating a conversational claim. Markdown asterisks are
+removed before any clause reaches TTS. Three repeated real local Qwen probes for
+“make it neon pink” normalized to the valid `#FF69B4` envelope and passed
+registry validation.
+
 Focused command parsing, validation, execution, atomic commit, error cleanup,
-web endpoint, conversation, state, face, and animator coverage passes 94/94.
-No speed result is claimed from these unit-level checks. A short live owner
-review of color, repeated brightness, and pupil-size commands is the remaining
-gate for this batch.
+web endpoint, conversation, state, face, animator, and speech-clause coverage
+passes 104/104. No speed result is claimed from these unit-level checks. A
+fresh live owner review of descriptive and exact-hex commands remains the gate
+for this follow-up; pupil-size review also remains pending.
 
 ## 2026-09-07 — interrupted annoyed delivery now matches its face
 

@@ -6,8 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 
 
-_CONTROL_VERBS = {"change", "make", "reset", "set", "turn"}
+_CONTROL_VERBS = {"change", "get", "make", "reset", "set", "turn"}
 _POLITE_AUXILIARIES = {"can", "could", "will", "would"}
+_DESCRIPTIVE_COLOR_WORDS = {
+    "cyan", "gold", "golden", "lavender", "lime", "magenta", "navy",
+    "pink", "teal", "turquoise", "violet", "yellow",
+}
 _PUPIL_SCALES = {"small": 0.65, "normal": 1.0, "large": 1.35}
 _BRIGHTNESS_STEP = 0.15
 _BRIGHTNESS_MIN = 0.25
@@ -101,9 +105,11 @@ class CommandRegistry:
         tail = tokens[verb_index + 1 :]
 
         for token in tail:
-            if "hex" not in tail and f"#{token}" not in text.lower():
+            joined_hex = token.startswith("hex") and len(token) > 3
+            digits = token[3:] if joined_hex else token
+            if "hex" not in tail and not joined_hex and f"#{digits}" not in text.lower():
                 continue
-            hex_color = _canonical_hex(f"#{token}")
+            hex_color = _canonical_hex(f"#{digits}")
             if hex_color is not None:
                 return CommandCall("set_color_hex", {"hex": hex_color})
 
@@ -144,7 +150,10 @@ class CommandRegistry:
         tail = tokens[verb_index + 1 :]
         if any(token in self._colors for token in tail):
             return True
-        return bool({"color", "colour", "eye", "eyes"}.intersection(tail))
+        return bool(
+            {"color", "colour", "eye", "eyes"}.intersection(tail)
+            or _DESCRIPTIVE_COLOR_WORDS.intersection(tail)
+        )
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""
@@ -237,6 +246,9 @@ def _command_verb_index(tokens: list[str]) -> int | None:
     index = 0
     if index < len(tokens) and tokens[index] == "please":
         index += 1
+
+    if index + 1 < len(tokens) and tokens[index : index + 2] == ["i", "want"]:
+        return index + 1
 
     if (
         index + 1 < len(tokens)

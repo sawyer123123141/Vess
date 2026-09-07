@@ -94,15 +94,15 @@ class CommandFlowTests(unittest.TestCase):
         voice.delivery_callback = worker.handle_delivery
 
         worker.start()
-        worker.submit("change your eye color to neon pink")
+        worker.submit("make it neon pink")
         worker.close()
 
         with state.locked():
             self.assertEqual(state.color, (255, 16, 168))
-        self.assertEqual(client.select_requests, ["change your eye color to neon pink"])
+        self.assertEqual(client.select_requests, ["make it neon pink"])
         self.assertEqual(client.stream_requests, 0)
 
-    def test_invalid_selector_output_falls_through_to_normal_conversation(self) -> None:
+    def test_invalid_selector_output_reports_failure_without_claiming_a_change(self) -> None:
         state = State()
         client = RecordingClient(
             selection={"name": "set_color", "arguments": {"name": "green"}}
@@ -116,12 +116,16 @@ class CommandFlowTests(unittest.TestCase):
         worker.close()
 
         self.assertEqual(client.select_requests, ["turn blue or red"])
-        self.assertEqual(client.stream_requests, 1)
-        self.assertEqual([text for _, text in voice.clauses], ["Normal answer."])
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            ["I couldn't apply that appearance change."],
+        )
         with state.locked():
             self.assertIsNone(state.color)
         events = state.debug_snapshot()["events"]
         self.assertIn("command_selection_rejected", [event["event"] for event in events])
+        self.assertIn("command_not_executed", [event["event"] for event in events])
 
     def test_selector_error_falls_through_and_records_debug_failure(self) -> None:
         state = State()
@@ -134,8 +138,11 @@ class CommandFlowTests(unittest.TestCase):
         worker.submit("turn blue or red")
         worker.close()
 
-        self.assertEqual(client.stream_requests, 1)
-        self.assertEqual([text for _, text in voice.clauses], ["Normal answer."])
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            ["I couldn't apply that appearance change."],
+        )
         events = state.debug_snapshot()["events"]
         error = next(event for event in events if event["event"] == "command_selection_error")
         self.assertEqual(error["error"], "selector unavailable")

@@ -43,6 +43,7 @@ class CommandSelectionTests(unittest.TestCase):
         self.assertIn("return JSON null", payload["prompt"])
         self.assertIn("instructing Vess itself", payload["prompt"])
         self.assertIn("six-digit RGB hex", payload["prompt"])
+        self.assertEqual(payload["options"]["temperature"], 0.0)
         self.assertNotIn("open_app", payload["prompt"])
         self.assertEqual(requests[0][1], 60)
 
@@ -52,6 +53,23 @@ class CommandSelectionTests(unittest.TestCase):
         )
 
         self.assertIsNone(client.select_command("turn blue", CATALOG, {}))
+
+    def test_selector_normalizes_shorthand_for_a_known_catalog_command(self) -> None:
+        catalog = {
+            "set_color_hex": {
+                "arguments": {"hex": {"type": "string"}}
+            }
+        }
+        client = OllamaClient(
+            opener=lambda request, *, timeout: ReadResponse(
+                {"response": '{"set_color_hex":{"hex":"#FF69B4"}}'}
+            )
+        )
+
+        self.assertEqual(
+            client.select_command("make it neon pink", catalog, {}),
+            {"name": "set_color_hex", "arguments": {"hex": "#FF69B4"}},
+        )
 
     def test_selector_malformed_or_wrong_shape_output_fails_closed(self) -> None:
         for response in ("not json", '["set_color", "blue"]', '"set_color"', "42"):

@@ -66,6 +66,8 @@ class CommandRegistryTests(unittest.TestCase):
         self.assertTrue(self.registry.is_candidate("Could you make yourself red?"))
         self.assertTrue(self.registry.is_candidate("please change your color to blue"))
         self.assertTrue(self.registry.is_candidate("change your eye color to neon pink"))
+        self.assertTrue(self.registry.is_candidate("make it neon pink"))
+        self.assertTrue(self.registry.is_candidate("I want your eye color to be pink"))
         self.assertFalse(self.registry.is_candidate("why is the sky blue?"))
         self.assertFalse(self.registry.is_candidate("why does the sky turn blue?"))
         self.assertFalse(self.registry.is_candidate("Can you explain why lights turn red?"))
@@ -79,6 +81,9 @@ class CommandRegistryTests(unittest.TestCase):
             ),
             "reset your eye color": CommandCall("reset_color", {}),
             "set your eye color to hex FF00AA": CommandCall(
+                "set_color_hex", {"hex": "#FF00AA"}
+            ),
+            "Get your eye color to hexFF00AA": CommandCall(
                 "set_color_hex", {"hex": "#FF00AA"}
             ),
             "make it even brighter": CommandCall(

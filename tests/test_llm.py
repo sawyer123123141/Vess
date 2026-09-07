@@ -229,6 +229,15 @@ class LlmTests(unittest.TestCase):
             [SpeechClause("Hello.", PerformanceCue())],
         )
 
+    def test_markdown_asterisks_are_never_sent_to_speech(self) -> None:
+        self.assertEqual(
+            list(split_clauses(["[[vess:playful]] Got it! *My eyes shift.*"])),
+            [
+                SpeechClause("Got it!", PerformanceCue()),
+                SpeechClause("My eyes shift.", PerformanceCue()),
+            ],
+        )
+
     def test_soft_split_inherits_cue_until_strong_boundary(self) -> None:
         long_prefix = "A" * 70
         long_middle = "B" * 70
