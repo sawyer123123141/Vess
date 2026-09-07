@@ -333,6 +333,29 @@ class LlmTests(unittest.TestCase):
         self.assertIn("[[vess:amused|chuckle]]", prompt)
         self.assertIn("Mood: sad", prompt)
 
+    def test_prompt_reserves_appended_events_for_semantically_natural_moments(self) -> None:
+        prompt = build_prompt(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            State(),
+            "Good morning",
+            performances=PERFORMANCES,
+        )
+
+        self.assertIn("event plays after that sentence", prompt)
+        self.assertIn("Do not use one for a greeting, consolation, or disagreement", prompt)
+
+    def test_prompt_prioritizes_the_cause_in_factual_explanations(self) -> None:
+        prompt = build_prompt(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            State(),
+            "Why does the sky change color?",
+            performances=PERFORMANCES,
+        )
+
+        self.assertIn("For factual questions, state the accurate cause or mechanism first", prompt)
+
     def test_prompt_marks_interrupted_history_without_treating_partial_clause_as_heard(self) -> None:
         config = {
             "personas": {"friendly": "Warm and casual."},

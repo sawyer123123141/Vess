@@ -28,6 +28,8 @@ _IDENTITY_PROMPT = (
     "automatically end every response with a question, and do not repeatedly explain "
     "that you are an AI unless it is relevant or asked about. Playfulness is allowed; "
     "fabricated human experiences are not. Use contractions and direct, specific phrasing. "
+    "For factual questions, state the accurate cause or mechanism first; use imagery only "
+    "when it clarifies the explanation. "
     "Do not add empty enthusiasm, canned acknowledgements, repeated restatements, or an "
     "automatic closing question. Avoid stock lines such as 'Absolutely!', 'Ready for more "
     "fun!', and 'How can I help?' unless those exact words genuinely fit the exchange. Let "
@@ -110,7 +112,9 @@ def build_prompt(
             "Response format: Prefix every sentence with exactly one tag from:\n"
             f"{tags}.\n"
             "Choose how that sentence should be delivered. You may use at most one optional "
-            "event in the whole response, only when it fits the sentence."
+            "event in the whole response, only when it fits the sentence. The event plays "
+            "after that sentence, so use one only when that ending would sound natural. "
+            "Do not use one for a greeting, consolation, or disagreement."
             f"{event_line} Do not explain or mention the tag."
         )
     sections.append(

@@ -2,6 +2,36 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — owner expressive audition completed
+
+The blind audition artifact
+`artifacts/voice-lab/auditions/20260907T022236Z-ba79c6b3898b4b80add55532ff698ab8/`
+completed with 56/56 successful WAV records and 5/5 successful dialogue
+records. All opaque sample IDs match the answer key and WAV set, every WAV
+header matches its recorded sample count and rate, all 14 profiles have four
+samples, and each text comparison uses one matched seed. There is no failure or
+interruption marker. Warm sample synthesis measured 1.341s p50 and 1.828s p95
+with a 0.441 p50 realtime factor after a 34.915s warmup. This single audition
+does not establish a speed improvement.
+
+Owner listening found useful natural and theatrical candidates, especially
+neutral, curious-mood, happy-mood, thoughtful, and selected playful/amused
+takes. The same profile varied materially by sentence, so no acoustic parameter
+was changed from one take. Appended chuckles and sighs were the clearest
+context-sensitive failure: a soft chuckle worked in one supportive line but a
+chuckle after a greeting and a sigh after pushback sounded misplaced. The
+dialogue evidence also produced a shallow, decorative factual answer while the
+reserved-marker parser safely stripped extra trailing metadata.
+
+The stable prompt now tells the model that speech events play after their
+sentence and forbids them for greetings, consolation, and disagreement. It also
+requires factual answers to state the accurate cause or mechanism before using
+imagery. Two focused regressions failed before the change and passed afterward;
+46 hardware-free LLM, performance, voice-style, and expressive-TTS tests pass.
+The next owner check is a short live branch conversation covering a greeting,
+consolation, factual explanation, and one interruption. Visual code did not
+change in this tuning pass.
+
 ## 2026-09-06 — expressive voice candidate ready for owner audition
 
 The isolated `codex/expressive-voice` branch now applies bounded Chatterbox
