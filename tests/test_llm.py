@@ -504,6 +504,7 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(
             log.events,
             [
+                ("mood_changed", {"from": "neutral", "to": "annoyed"}),
                 (
                     "conversation_turn",
                     {
@@ -511,19 +512,90 @@ class LlmTests(unittest.TestCase):
                         "assistant": "First, then second.",
                     },
                 ),
-                ("mood_changed", {"from": "neutral", "to": "annoyed"}),
             ],
         )
         self.assertNotIn("[[vess:", state.conversation_turns[0].assistant)
         events = state.debug_snapshot()["events"]
         self.assertEqual(
             [event["event"] for event in events],
-            ["llm_started", "llm_first_clause", "llm_complete", "mood_changed"],
+            ["llm_started", "mood_changed", "llm_first_clause", "llm_complete"],
         )
         first_clause = next(event for event in events if event["event"] == "llm_first_clause")
         self.assertIn("latency_ms", first_clause)
         self.assertEqual(first_clause["performance"], "thoughtful")
         self.assertGreaterEqual(first_clause["latency_ms"], 0.0)
+
+    def test_current_utterance_mood_reaches_prompt_and_voice_before_reply(self) -> None:
+        state = State()
+
+        class PromptRecordingClient(FakeClient):
+            def __init__(self) -> None:
+                self.prompt = ""
+
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                self.prompt = prompt
+                return super().stream(prompt, config)
+
+        class MoodRecordingVoice(RecordingVoice):
+            def __init__(self) -> None:
+                super().__init__()
+                self.moods: list[str] = []
+
+            def enqueue(
+                self,
+                text: str,
+                generation_id: int | None = None,
+                performance: PerformanceCue | None = None,
+            ) -> None:
+                with state.locked():
+                    self.moods.append(state.mood)
+                super().enqueue(text, generation_id, performance)
+
+        client = PromptRecordingClient()
+        voice = MoodRecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "annoyed": {"decay": 400}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("That was frustrating")
+        worker.close()
+
+        self.assertIn("Mood: annoyed", client.prompt)
+        self.assertEqual(voice.moods, ["annoyed"])
+
+    def test_mood_classification_failure_does_not_block_the_reply(self) -> None:
+        class MoodFailureClient(FakeClient):
+            def classify_mood(self, transcript, mood_names, config):
+                raise TimeoutError("mood timed out")
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            MoodFailureClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("Tell me something")
+        worker.close()
+
+        self.assertEqual(voice.clauses, [("First, then second.", "thoughtful")])
+        self.assertIn(
+            "mood_classification_error",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
 
 
 class FakeResponse:

@@ -607,6 +607,21 @@ class ConversationWorker:
             if self._try_command(generation_id, user_request, llm_started_at):
                 return
 
+            try:
+                self._update_mood(user_request, generation_id=generation_id)
+            except Exception as error:
+                self._state.record_debug(
+                    "mood_classification_error",
+                    generation_id=generation_id,
+                    error=str(error),
+                )
+            if not self._is_latest(generation_id):
+                self._state.record_debug(
+                    "stale_response_cancelled",
+                    generation_id=generation_id,
+                )
+                return
+
             prompt = build_prompt(
                 self._config,
                 self._moods,
@@ -656,13 +671,6 @@ class ConversationWorker:
             self._delivery.llm_finished(generation_id)
             self._voice.finish_generation(generation_id)
             self._state.record_debug("llm_complete", generation_id=generation_id)
-            if self._has_pending_request():
-                self._state.record_debug(
-                    "mood_skipped_pending_request",
-                    generation_id=generation_id,
-                )
-            else:
-                self._update_mood(user_request)
         except Exception as error:
             payload = {"generation_id": generation_id, "error": str(error)}
             self._event_log.append("conversation_error", payload)
@@ -948,13 +956,15 @@ class ConversationWorker:
         with self._request_lock:
             return generation_id == self._latest_generation
 
-    def _has_pending_request(self) -> bool:
-        with self._request_lock:
-            return self._pending_request_key is not None
-
-    def _update_mood(self, transcript: str) -> None:
+    def _update_mood(self, transcript: str, *, generation_id: int | None = None) -> None:
         mood = self._client.classify_mood(transcript, set(self._moods), self._config)
-        if mood is None:
+        if mood is None or mood not in self._moods:
+            return
+        if generation_id is not None and not self._is_latest(generation_id):
+            self._state.record_debug(
+                "mood_skipped_stale_request",
+                generation_id=generation_id,
+            )
             return
         with self._state.locked():
             if mood == self._state.mood:

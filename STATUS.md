@@ -2,6 +2,35 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-06 — current-turn voice mood lag fixed; owner retest pending
+
+The owner accepted the live face designs but reported that the voice did not
+sound noticeably sad or otherwise emotional. The session database shows that
+`I had a rough day` was correctly classified as `sad`; the failure was ordering.
+The reply had already been generated and queued using the previous neutral mood
+before classification ran. The following sky question therefore inherited sad,
+and the stop reply inherited curious. Its debug record confirms the curious
+Turbo sampling values (`temperature=0.92`, `top_p=0.98`) despite a neutral stop
+response.
+
+Conversation mood classification now runs before prompt construction and speech
+queueing, so the current utterance reaches both current response wording and the
+immutable TTS style snapshot. A classifier result from an obsolete generation
+cannot commit after a newer request arrives. Classification errors are recorded
+as `mood_classification_error` and fall back to an ordinary reply rather than
+silencing Vess. The reproducing regression failed against the old order and
+passes with the change; 65 focused LLM, freshness, interruption, proactive,
+voice-style, voice, and expressive-TTS tests pass.
+
+This corrects the demonstrated one-turn lag but does not yet prove audible
+emotional separation. Installed Chatterbox Turbo ignores `exaggeration`,
+`cfg_weight`, and `min_p`; its available live controls are sampling values,
+reference conditioning, and supported nonverbal tags. If the corrected combined
+mood and sentence-performance profile remains too subtle, the next controlled
+experiment should compare an engine or conditioned references with explicit
+emotion control and measure latency/VRAM on the target GPU. No visual change is
+needed from this feedback.
+
 ## 2026-09-06 — owner expressive audition completed
 
 The blind audition artifact

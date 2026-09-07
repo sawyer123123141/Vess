@@ -315,24 +315,44 @@ class ConversationFreshnessTests(unittest.TestCase):
         )
         self.assertEqual([text for _, text in voice.clauses], ["Yeah?"])
 
-    def test_pending_request_skips_old_mood_classification(self) -> None:
-        client = QueueClient()
+    def test_stale_mood_classification_cannot_commit_or_generate_a_reply(self) -> None:
+        class BlockingMoodClient:
+            def __init__(self) -> None:
+                self.mood_started = threading.Event()
+                self.release_mood = threading.Event()
+                self.prompts: list[str] = []
+
+            def classify_mood(self, transcript, mood_names, config):
+                if transcript == "first":
+                    self.mood_started.set()
+                    self.release_mood.wait(timeout=1.0)
+                    return "sad"
+                return "neutral"
+
+            def stream(self, prompt, config):
+                self.prompts.append(prompt)
+                yield "Done."
+
+        client = BlockingMoodClient()
+        state = State()
         worker = ConversationWorker(
             {"personas": {"friendly": "Warm."}},
-            {"neutral": {}},
-            State(),
+            {"neutral": {}, "sad": {"decay": 600}},
+            state,
             RecordingLog(),
             client,
             RecordingGenerationVoice(),
         )
         worker.start()
         worker.submit("first")
-        self.assertTrue(client.started.wait(timeout=0.5))
+        self.assertTrue(client.mood_started.wait(timeout=0.5))
         worker.submit("second")
-        client.release.set()
+        client.release_mood.set()
         worker.close()
 
-        self.assertNotIn("first", client.mood_inputs)
+        self.assertEqual(state.mood, "neutral")
+        self.assertEqual(len(client.prompts), 1)
+        self.assertIn("Current request:\nsecond", client.prompts[0])
 
 
 class VoiceFreshnessTests(unittest.TestCase):
