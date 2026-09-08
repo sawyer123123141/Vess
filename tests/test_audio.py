@@ -590,7 +590,8 @@ class TranscriberTests(unittest.TestCase):
                 "beam_size": 1,
                 "condition_on_previous_text": False,
                 "vad_filter": True,
-            }
+            },
+            "audio": {"wake_variants": ["hey vess", "hey best"]},
         }
         with patch.dict(sys.modules, {"faster_whisper": fake_module}):
             transcribe = _make_transcriber(config)
@@ -604,6 +605,7 @@ class TranscriberTests(unittest.TestCase):
                 "beam_size": 1,
                 "condition_on_previous_text": False,
                 "vad_filter": True,
+                "hotwords": "hey vess, hey best",
             },
         )
 

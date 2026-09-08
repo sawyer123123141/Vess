@@ -844,6 +844,19 @@ def _input_adc_time(time_info: object) -> float | None:
 def _make_transcriber(config: dict[str, Any]) -> Callable[[np.ndarray], str]:
     """Create the configured faster-whisper transcriber for live capture."""
     settings = config.get("whisper", {})
+    raw_wake_variants = config.get("audio", {}).get("wake_variants", ["hey vess"])
+    wake_variants = (
+        raw_wake_variants
+        if isinstance(raw_wake_variants, (list, tuple))
+        else ["hey vess"]
+    )
+    wake_hotwords = ", ".join(
+        dict.fromkeys(
+            value.strip()
+            for value in wake_variants
+            if isinstance(value, str) and value.strip()
+        )
+    ) or None
     engine = str(config.get("voice", {}).get("engine", "kokoro")).strip().lower()
     if sys.platform == "win32" and settings.get("device", "cpu") == "cuda" and engine in {
         "kokoro", "chatterbox", "chatterbox_turbo",
@@ -873,6 +886,7 @@ def _make_transcriber(config: dict[str, Any]) -> Callable[[np.ndarray], str]:
                 settings.get("condition_on_previous_text", False)
             ),
             vad_filter=bool(settings.get("vad_filter", True)),
+            hotwords=wake_hotwords,
         )
         return " ".join(segment.text.strip() for segment in segments).strip()
 

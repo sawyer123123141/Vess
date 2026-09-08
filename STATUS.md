@@ -11,8 +11,17 @@ generation without enqueueing TTS, and record `silent_command_completed` for
 operator evidence. The exact live compound sentence also resolves locally from
 a fresh conversation instead of requiring earlier appearance context. The
 focused command, delivery, interruption, freshness, LLM, and latency suites
-pass 74/74. Live visual confirmation and formal hardware/full acceptance remain
-pending; no general latency improvement is claimed.
+pass 74/74. The owner's live check confirmed the accepted command committed and
+drained silently in the same millisecond, but activation took several attempts:
+two full commands lost the wake prefix during transcription, “Hey, you bet” was
+rejected at edit distance 4, and “Hey, vet” was accepted at distance 2. Whisper
+now receives the existing configured wake variants as decoding hotwords. This
+keeps the existing wake-distance gate intact while giving transcription a hint
+to retain and spell the name. The expanded focused audio, wake, command,
+delivery, interruption, freshness, LLM, and latency suites pass 99/99. A live
+retry is still required before claiming wake recognition improved. Formal
+hardware/full acceptance remains pending; no general latency improvement is
+claimed.
 
 ## 2026-09-07 — live tool retry hardened after false claims and dropped barge-ins
 
