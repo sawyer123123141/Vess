@@ -2,6 +2,32 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — conversational appearance tools implemented
+
+Vess now routes ordinary user turns through one bounded `TurnPlan` that chooses
+mood and at most one appearance-registry call using recent delivered
+conversation. Clear local appearance commands still bypass the planner. Planned
+calls are validated by the existing closed registry and checked for generation
+freshness before execution; invalid, failed, or superseded plans cannot report
+`command_executed` or fall through to a false conversational success claim.
+Planner errors instead deliver “Sorry, I lost track of that. Try again?” through
+the normal generation lifecycle. Proactive speech bypasses turn planning.
+
+A local Qwen probe exposed nondeterminism in the contextual correction case:
+the initial three runs resolved “I said turquoise” only once. The planner now
+uses seed 0 at temperature 0 and explicitly treats a clarification answer as a
+continuation of the pending action. Repeating the same non-mutating probe then
+produced and registry-validated `set_color_hex #40E0D0` in all three runs.
+Observed planner durations were 1.433s, 0.932s, and 0.932s on this machine; these
+are feasibility observations, not a benchmark or general speed claim.
+
+The focused command, planning, atomic commit, error cleanup, interruption,
+freshness, memory, delivery, performance, voice, web-endpoint, proactive, and
+Voice Lab suite passes 123/123. Hardware smoke and full acceptance remain
+pending. The owner still needs to restart Vess and visually confirm the
+ambiguous-request plus “I said turquoise” flow, exact hex, and interruption of
+a contextual plan.
+
 ## 2026-09-07 — conversational tool loop design approved
 
 The owner approved a first tool-system batch limited to conversational routing

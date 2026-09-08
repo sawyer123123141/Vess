@@ -3,7 +3,7 @@
 import unittest
 
 from brain.commands import CommandCall
-from brain.llm import ConversationWorker
+from brain.llm import ConversationWorker, TurnPlan
 from state import State
 
 
@@ -30,6 +30,9 @@ class CommandErrorCleanupTests(unittest.TestCase):
         self.assertEqual(voice.finished, [1])
         self.assertEqual(worker._delivery._generations, {})
         self.assertEqual(Client.stream_calls, 0)
+        self.assertNotIn("command_executed", [event for event, _ in log.events])
+        with state.locked():
+            self.assertFalse(state.thinking)
         self.assertIn(
             ("command_error", {"name": "set_color", "error": "handler failed"}),
             log.events,
@@ -39,8 +42,8 @@ class CommandErrorCleanupTests(unittest.TestCase):
 
 
 class FailingRegistry:
-    def is_candidate(self, text: str) -> bool:
-        return True
+    def match_explicit(self, text: str) -> CommandCall | None:
+        return CommandCall("set_color", {"name": "blue"})
 
     def catalog(self) -> dict[str, object]:
         return {"set_color": {}}
@@ -55,15 +58,12 @@ class FailingRegistry:
 class Client:
     stream_calls = 0
 
-    def select_command(self, transcript, catalog, config):
-        return {"name": "set_color", "arguments": {"name": "blue"}}
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        return TurnPlan("neutral", False, None)
 
     def stream(self, prompt, config):
         type(self).stream_calls += 1
         yield "This fallback should not run."
-
-    def classify_mood(self, transcript, mood_names, config):
-        return None
 
 
 class DrainingVoice:

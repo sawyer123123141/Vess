@@ -376,7 +376,10 @@ class OllamaClient:
             + ", ".join(sorted(mood_names))
             + ". Use tool_intent true only when the user is asking Vess to perform "
             "an available action, including a correction to a recent action request. "
-            "When false, tool_call must be null. When true, tool_call must contain "
+            "Treat a brief correction or answer as part of that request when history "
+            "shows Vess asked for clarification. If the current answer supplies the "
+            "missing argument, complete the pending action with the matching available "
+            "tool. When false, tool_call must be null. When true, tool_call must contain "
             "exactly name and arguments. Never invent a command.\n"
             f"Available catalog: {json.dumps(catalog, sort_keys=True)}\n"
             f"Recent delivered conversation:\n{history or '(none)'}\n"
@@ -385,6 +388,7 @@ class OllamaClient:
         payload = self._payload(prompt, config, stream=False)
         payload["format"] = "json"
         payload["options"]["temperature"] = 0.0
+        payload["options"]["seed"] = 0
         response = self._open(payload)
         try:
             body = json.loads(response.read())

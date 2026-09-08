@@ -17,6 +17,7 @@ import wave
 
 import numpy as np
 
+from brain.llm import TurnPlan
 from state import State
 from voice_lab.adapters import TelemetrySink
 from voice_lab.corpus import BaselineTrial, load_corpus_manifest, read_wav
@@ -1014,8 +1015,8 @@ class FakeOllamaClient:
     def stream(self, _prompt, _config):
         yield "Water cycles."
 
-    def classify_mood(self, _transcript, _moods, _config):
-        return None
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        return TurnPlan("neutral", False, None)
 
 
 class InterruptingFakeOllamaClient(FakeOllamaClient):

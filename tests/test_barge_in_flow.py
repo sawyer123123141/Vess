@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from brain.llm import ConversationWorker
+from brain.llm import ConversationWorker, TurnPlan
 from brain.turn_coordinator import TurnCoordinator
 from output.audio_player import PlaybackReceipt
 from output.voice import VoiceOutput
@@ -73,8 +73,8 @@ class ScriptedClient:
             raise AssertionError("unexpected LLM request")
         yield self.responses.pop(0)
 
-    def classify_mood(self, transcript: str, mood_names: set[str], config: dict):
-        return None
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        return TurnPlan("neutral", False, None)
 
 
 class InterruptiblePlayer:

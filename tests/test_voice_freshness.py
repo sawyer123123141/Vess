@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from brain.llm import ConversationWorker
+from brain.llm import ConversationWorker, TurnPlan
 from output.voice import VoiceOutput
 from perception.audio import AudioLoop, _make_transcriber
 from state import State
@@ -154,17 +154,17 @@ class QueueClient:
             self.release.wait(timeout=1.0)
         yield "Done."
 
-    def classify_mood(self, transcript: str, mood_names: set[str], config: dict):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
         self.mood_inputs.append(transcript)
-        return None
+        return TurnPlan("neutral", False, None)
 
 
 class ImmediateClient:
     def stream(self, prompt: str, config: dict):
         yield "First, then second."
 
-    def classify_mood(self, transcript: str, mood_names: set[str], config: dict):
-        return None
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        return TurnPlan("neutral", False, None)
 
 
 class ConversationFreshnessTests(unittest.TestCase):
@@ -247,8 +247,8 @@ class ConversationFreshnessTests(unittest.TestCase):
                 else:
                     yield "New answer."
 
-            def classify_mood(self, transcript: str, mood_names: set[str], config: dict):
-                return None
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                return TurnPlan("neutral", False, None)
 
         voice = RecordingGenerationVoice()
         state = State()
@@ -315,25 +315,25 @@ class ConversationFreshnessTests(unittest.TestCase):
         )
         self.assertEqual([text for _, text in voice.clauses], ["Yeah?"])
 
-    def test_stale_mood_classification_cannot_commit_or_generate_a_reply(self) -> None:
-        class BlockingMoodClient:
+    def test_stale_turn_plan_cannot_commit_or_generate_a_reply(self) -> None:
+        class BlockingPlanClient:
             def __init__(self) -> None:
-                self.mood_started = threading.Event()
-                self.release_mood = threading.Event()
+                self.plan_started = threading.Event()
+                self.release_plan = threading.Event()
                 self.prompts: list[str] = []
 
-            def classify_mood(self, transcript, mood_names, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
                 if transcript == "first":
-                    self.mood_started.set()
-                    self.release_mood.wait(timeout=1.0)
-                    return "sad"
-                return "neutral"
+                    self.plan_started.set()
+                    self.release_plan.wait(timeout=1.0)
+                    return TurnPlan("sad", False, None)
+                return TurnPlan("neutral", False, None)
 
             def stream(self, prompt, config):
                 self.prompts.append(prompt)
                 yield "Done."
 
-        client = BlockingMoodClient()
+        client = BlockingPlanClient()
         state = State()
         worker = ConversationWorker(
             {"personas": {"friendly": "Warm."}},
@@ -345,9 +345,9 @@ class ConversationFreshnessTests(unittest.TestCase):
         )
         worker.start()
         worker.submit("first")
-        self.assertTrue(client.mood_started.wait(timeout=0.5))
+        self.assertTrue(client.plan_started.wait(timeout=0.5))
         worker.submit("second")
-        client.release_mood.set()
+        client.release_plan.set()
         worker.close()
 
         self.assertEqual(state.mood, "neutral")

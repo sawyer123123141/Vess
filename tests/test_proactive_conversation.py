@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from brain.llm import build_prompt
+from brain.llm import TurnPlan, build_prompt
 from brain.memory import append_conversation_turn
 from brain.proactive import ProactiveConversationWorker, build_proactive_prompt
 from performance import PerformanceCue
@@ -81,18 +81,18 @@ class ProactiveConversationTests(unittest.TestCase):
 
         self.assertEqual(voice.generations, [1, 2])
         self.assertTrue(client.prompts)
+        self.assertEqual(client.plan_calls, 1)
         self.assertIn("Current request:\nreal user request", client.prompts[-1])
         self.assertNotIn("Proactive system observation:", client.prompts[-1])
 
-    def test_proactive_generation_skips_command_selection_and_mood_classification(self) -> None:
+    def test_proactive_generation_skips_turn_planning(self) -> None:
         worker, state, voice, client, memory = make_worker(auto_deliver=True)
 
         self.assertTrue(worker.submit_proactive("returned_after_absence", CONTEXT))
         worker.start()
         worker.close()
 
-        self.assertEqual(client.command_calls, 0)
-        self.assertEqual(client.mood_calls, 0)
+        self.assertEqual(client.plan_calls, 0)
         self.assertEqual(len(client.prompts), 1)
         self.assertIn("Proactive system observation:", client.prompts[0])
 
@@ -158,8 +158,7 @@ def make_worker(*, auto_deliver: bool = False, client=None):
 class RecordingClient:
     def __init__(self) -> None:
         self.prompts: list[str] = []
-        self.command_calls = 0
-        self.mood_calls = 0
+        self.plan_calls = 0
 
     def stream(self, prompt, config):
         self.prompts.append(prompt)
@@ -167,13 +166,9 @@ class RecordingClient:
             return ["Nice quiet stretch in here."]
         return ["User response."]
 
-    def select_command(self, *args):
-        self.command_calls += 1
-        return None
-
-    def classify_mood(self, *args):
-        self.mood_calls += 1
-        return None
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        self.plan_calls += 1
+        return TurnPlan("neutral", False, None)
 
 
 class BlockingClient(RecordingClient):
@@ -190,8 +185,8 @@ class BlockingClient(RecordingClient):
 
 
 class RejectingRegistry:
-    def is_candidate(self, text):
-        return True
+    def match_explicit(self, text):
+        return None
 
     def catalog(self):
         return {"set_color": {}}

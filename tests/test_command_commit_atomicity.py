@@ -4,7 +4,7 @@ import threading
 import unittest
 
 from brain.commands import CommandCall, CommandResult
-from brain.llm import ConversationWorker
+from brain.llm import ConversationWorker, TurnPlan
 from state import State
 
 
@@ -57,8 +57,10 @@ class BlockingCommitRegistry:
         self.execute_started = threading.Event()
         self.release_execute = threading.Event()
 
-    def is_candidate(self, text: str) -> bool:
-        return text == "turn blue"
+    def match_explicit(self, text: str) -> CommandCall | None:
+        if text == "turn blue":
+            return CommandCall("set_color", {"name": "blue"})
+        return None
 
     def catalog(self) -> dict[str, object]:
         return {"set_color": {"arguments": {"name": {"values": ["blue"]}}}}
@@ -81,15 +83,12 @@ class Client:
     def __init__(self) -> None:
         self.stream_calls = 0
 
-    def select_command(self, transcript, catalog, config):
-        return {"name": "set_color", "arguments": {"name": "blue"}}
+    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+        return TurnPlan("neutral", False, None)
 
     def stream(self, prompt, config):
         self.stream_calls += 1
         yield "Fresh answer."
-
-    def classify_mood(self, transcript, mood_names, config):
-        return None
 
 
 class SilentVoice:

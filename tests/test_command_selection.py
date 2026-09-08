@@ -66,6 +66,8 @@ class TurnPlanningTests(unittest.TestCase):
         self.assertFalse(payload["stream"])
         self.assertEqual(payload["format"], "json")
         self.assertEqual(payload["options"]["temperature"], 0.0)
+        self.assertEqual(payload["options"]["seed"], 0)
+        self.assertIn("answer supplies the missing argument", prompt)
         self.assertIn(json.dumps(CATALOG, sort_keys=True), prompt)
         self.assertIn("User: I want your iCloud to be torque always.", prompt)
         self.assertIn("Vess: Could you clarify what color you meant?", prompt)
