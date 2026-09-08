@@ -643,7 +643,7 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(voice.cues[0].event, "sigh")
         self.assertTrue(all(cue.event is None for cue in voice.cues[1:]))
 
-    def test_planner_failure_uses_deterministic_retry_without_streaming(self) -> None:
+    def test_planner_failure_streams_normal_fallback_response(self) -> None:
         class PlanningFailureClient(FakeClient):
             def __init__(self) -> None:
                 self.stream_requests = 0
@@ -672,17 +672,16 @@ class LlmTests(unittest.TestCase):
         worker.submit("Tell me something")
         worker.close()
 
-        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(client.stream_requests, 1)
         self.assertEqual(
             voice.clauses,
-            [("Sorry, I lost track of that. Try again?", "neutral")],
+            [("First, then second.", "thoughtful")],
         )
         with state.locked():
             self.assertFalse(state.thinking)
-        self.assertIn(
-            "turn_plan_error",
-            [event["event"] for event in state.debug_snapshot()["events"]],
-        )
+        names = [event["event"] for event in state.debug_snapshot()["events"]]
+        self.assertIn("turn_plan_error", names)
+        self.assertIn("turn_plan_fallback", names)
         self.assertNotIn(
             "command_executed",
             [event["event"] for event in state.debug_snapshot()["events"]],

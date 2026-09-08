@@ -49,13 +49,26 @@ class FakeTransformer:
             self.hook(self, ())
 
 
+class FakeEstimator:
+    def __init__(self):
+        self.steps = 0
+
+    def forward(self):
+        self.steps += 1
+
+
 class FakeS3Gen:
     def __init__(self):
         self.flow_calls = 0
         self.hift_calls = 0
+        self.flow = SimpleNamespace(
+            decoder=SimpleNamespace(estimator=FakeEstimator())
+        )
 
     def flow_inference(self):
         self.flow_calls += 1
+        for _ in range(10):
+            self.flow.decoder.estimator.forward()
 
     def hift_inference(self):
         self.hift_calls += 1
@@ -233,6 +246,33 @@ class ChatterboxEngineTests(unittest.TestCase):
         model = FakeChatterboxTTS.model
         self.assertEqual(model.t3.tfmr.steps, 10)
         self.assertEqual(model.s3gen.flow_calls, 0)
+        self.assertEqual(model.s3gen.hift_calls, 0)
+        self.assertIs(model.s3gen.flow_inference.__func__, FakeS3Gen.flow_inference)
+        self.assertIs(model.s3gen.hift_inference.__func__, FakeS3Gen.hift_inference)
+
+    def test_cancellable_synthesis_stops_inside_each_diffusion_step(self):
+        with patch.dict(sys.modules, fake_modules()):
+            engine = self.make_engine()
+            checks = 0
+
+            def should_cancel():
+                nonlocal checks
+                checks += 1
+                return checks >= 15
+
+            with self.assertRaisesRegex(RuntimeError, "cancel"):
+                engine.synthesize_cancellable(
+                    "obsolete",
+                    PerformanceCue(),
+                    should_cancel,
+                )
+
+        model = FakeChatterboxTTS.model
+        estimator = model.s3gen.flow.decoder.estimator
+        self.assertEqual(model.t3.tfmr.steps, 10)
+        self.assertGreater(estimator.steps, 0)
+        self.assertLess(estimator.steps, 10)
+        self.assertIs(estimator.forward.__func__, FakeEstimator.forward)
         self.assertEqual(model.s3gen.hift_calls, 0)
         self.assertIs(model.s3gen.flow_inference.__func__, FakeS3Gen.flow_inference)
         self.assertIs(model.s3gen.hift_inference.__func__, FakeS3Gen.hift_inference)

@@ -53,7 +53,6 @@ _INTERRUPTED_HISTORY_WARNING = (
 )
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
 _COMMAND_FAILURE = "I didn't catch the setting clearly. Try saying the appearance and value again."
-_PLAN_FAILURE = "Sorry, I lost track of that. Try again?"
 _SILENT_COMMAND_PHRASES = (
     "stop talking",
     "do not say anything",
@@ -401,7 +400,8 @@ class OllamaClient:
         payload["format"] = "json"
         payload["options"]["temperature"] = 0.0
         payload["options"]["seed"] = 0
-        response = self._open(payload)
+        timeout = _bounded_planner_timeout(config)
+        response = self._open(payload, timeout=timeout)
         try:
             body = json.loads(response.read())
         finally:
@@ -481,7 +481,12 @@ class OllamaClient:
             },
         }
 
-    def _open(self, payload: dict[str, Any]) -> Any:
+    def _open(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout: float = 60.0,
+    ) -> Any:
         body = json.dumps(payload).encode("utf-8")
         request = url_request.Request(
             f"{self._base_url}/api/generate",
@@ -489,7 +494,7 @@ class OllamaClient:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        return self._opener(request, timeout=60)
+        return self._opener(request, timeout=timeout)
 
 
 class ConversationWorker:
@@ -699,12 +704,20 @@ class ConversationWorker:
                 )
                 return
             if plan is None:
-                self._deliver_local_response(
-                    generation_id,
-                    _PLAN_FAILURE,
-                    llm_started_at,
+                if self._is_unresolved_appearance_request(user_request):
+                    self._finish_nonexecuted_command(
+                        generation_id,
+                        user_request,
+                        llm_started_at,
+                        reason="plan_unavailable",
+                    )
+                    return
+                plan = TurnPlan("neutral", False, None)
+                self._state.record_debug(
+                    "turn_plan_fallback",
+                    generation_id=generation_id,
+                    mood=plan.mood,
                 )
-                return
 
             if not plan.tool_intent and self._is_unresolved_appearance_request(
                 user_request
@@ -1293,6 +1306,15 @@ def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:
     max_age_seconds = float(settings.get("short_term_minutes", 10)) * 60.0
     max_turns = int(settings.get("short_term_turns", 8))
     return max_age_seconds, max_turns
+
+
+def _bounded_planner_timeout(config: dict[str, Any]) -> float:
+    raw = config.get("llm", {}).get("turn_plan_timeout_seconds", 5.0)
+    try:
+        timeout = float(raw)
+    except (TypeError, ValueError):
+        return 5.0
+    return min(max(timeout, 1.0), 60.0)
 
 
 def _request_key(value: str) -> str:

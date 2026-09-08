@@ -2,6 +2,40 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-08 — live BF16 rejected; planner and stale-TTS waits bounded
+
+The owner rejected the persistent-BF16 standard-Chatterbox candidate during
+integrated live review because it was materially slower and the conversation
+could not be completed. The isolated six-sample probe had averaged 3.503s
+against 3.913s FP32 and reduced TTS-only allocation by about 1GiB, but that
+result did not survive the real shared-GPU workload. The BF16 option and its
+tests were reverted; the temporary preview wrapper is back on FP32.
+
+The rejected run exposed the larger failure. One reply synthesized for 13.552s.
+The next ordinary request, "how's your day?", then spent 60.002s in the turn
+planner before timing out. Its failure reply waited 93.077s in the serial TTS
+worker behind obsolete synthesis, took another 12.197s to synthesize, and
+started playback 166.910s after speech ended. The intended follow-up arrived
+after the conversation window had expired and was wake-rejected. During
+shutdown the camera detector also reported an OpenCV allocation failure for an
+11.5MB frame buffer. These are single-run failure measurements, not general
+latency statistics.
+
+The planner now uses a voice-specific five-second HTTP ceiling instead of the
+general 60-second LLM timeout. If planning fails for ordinary conversation,
+Vess records turn_plan_fallback and proceeds with a neutral normal response.
+An unresolved appearance request still fails closed through
+command_not_executed, so planner failure cannot restore false claims that a
+tool ran. Standard Chatterbox now also checks generation freshness before every
+CFM diffusion estimator step, in addition to its token-generation and decoder
+stage checks. Obsolete synthesis can therefore release the GPU during the
+ten-step decoder rather than holding the new planner and serial TTS queue until
+the full stage completes.
+
+Focused planner, command, LLM, delivery, interruption, freshness, cancellation,
+and TTS coverage passes 119/119. The protected config and voice corpus remain
+unchanged. A fresh integrated FP32 live retry is required; formal hardware
+smoke and full acceptance remain pending.
 ## 2026-09-07 — appearance commands can complete silently
 
 The accepted live retry still synthesized “Hex 40E0D0.” for 4.907s after the

@@ -224,7 +224,7 @@ class CommandFlowTests(unittest.TestCase):
         self.assertIn("command_not_executed", names)
         self.assertNotIn("command_executed", names)
 
-    def test_planner_error_uses_retry_response_without_chat(self) -> None:
+    def test_planner_error_falls_back_to_normal_chat(self) -> None:
         state = State()
         client = RecordingClient(plan_error=TimeoutError("planner unavailable"))
         voice = DeliveringVoice()
@@ -235,17 +235,41 @@ class CommandFlowTests(unittest.TestCase):
         worker.submit("tell me something")
         worker.close()
 
-        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(client.stream_requests, 1)
         self.assertEqual(
             [text for _, text in voice.clauses],
-            ["Sorry, I lost track of that. Try again?"],
+            ["Normal answer."],
         )
         names = [event["event"] for event in state.debug_snapshot()["events"]]
         self.assertIn("turn_plan_error", names)
+        self.assertIn("turn_plan_fallback", names)
         self.assertNotIn("command_executed", names)
         with state.locked():
             self.assertFalse(state.thinking)
 
+    def test_planner_error_does_not_turn_appearance_action_into_chat(self) -> None:
+        state = State()
+        client = RecordingClient(plan_error=TimeoutError("planner unavailable"))
+        voice = DeliveringVoice()
+        worker = _worker(state, client, voice)
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("I want your eye color to be chartreuse")
+        worker.close()
+
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            [
+                "I didn't catch the setting clearly. "
+                "Try saying the appearance and value again."
+            ],
+        )
+        names = [event["event"] for event in state.debug_snapshot()["events"]]
+        self.assertIn("turn_plan_error", names)
+        self.assertIn("command_not_executed", names)
+        self.assertNotIn("turn_plan_fallback", names)
     def test_superseded_plan_never_executes_stale_command(self) -> None:
         state = State()
         client = BlockingPlannerClient()

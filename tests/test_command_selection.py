@@ -75,7 +75,7 @@ class TurnPlanningTests(unittest.TestCase):
         self.assertIn("Vess: Could you clarify what color you meant?", prompt)
         self.assertIn("Current request:\nI said turquoise.", prompt)
         self.assertNotIn("open_app", prompt)
-        self.assertEqual(requests[0][1], 60)
+        self.assertEqual(requests[0][1], 5.0)
 
     def test_planner_marks_interrupted_history_without_inventing_delivery(self) -> None:
         client, requests = recording_client(

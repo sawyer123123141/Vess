@@ -84,14 +84,16 @@ class ChatterboxEngine:
         self._select_reference(model, resolved.reference_audio)
         self._raise_if_cancelled(should_cancel)
         transformer = getattr(getattr(model, "t3", None), "tfmr", None)
-        hook_handle = None
+        hook_handles: list[Any] = []
         restored_methods: list[tuple[object, str, object]] = []
 
         if transformer is not None and hasattr(transformer, "register_forward_pre_hook"):
             def cancel_before_transformer(_module: object, _inputs: object) -> None:
                 self._raise_if_cancelled(should_cancel)
 
-            hook_handle = transformer.register_forward_pre_hook(cancel_before_transformer)
+            hook_handles.append(
+                transformer.register_forward_pre_hook(cancel_before_transformer)
+            )
 
         s3gen = getattr(model, "s3gen", None)
         if s3gen is not None:
@@ -111,11 +113,31 @@ class ChatterboxEngine:
                 setattr(s3gen, method_name, checked_stage)
                 restored_methods.append((s3gen, method_name, original))
 
+            diffusion_estimator = getattr(
+                getattr(getattr(s3gen, "flow", None), "decoder", None),
+                "estimator",
+                None,
+            )
+            estimator_forward = getattr(diffusion_estimator, "forward", None)
+            if callable(estimator_forward):
+                def checked_diffusion_step(
+                    *args: object,
+                    _original: Callable[..., object] = estimator_forward,
+                    **kwargs: object,
+                ) -> object:
+                    self._raise_if_cancelled(should_cancel)
+                    return _original(*args, **kwargs)
+
+                diffusion_estimator.forward = checked_diffusion_step
+                restored_methods.append(
+                    (diffusion_estimator, "forward", estimator_forward)
+                )
+
         try:
             waveform = model.generate(text, **resolved.chatterbox_generate_kwargs())
             self._raise_if_cancelled(should_cancel)
         finally:
-            if hook_handle is not None:
+            for hook_handle in hook_handles:
                 hook_handle.remove()
             for owner, method_name, original in restored_methods:
                 setattr(owner, method_name, original)
