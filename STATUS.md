@@ -30,8 +30,17 @@ growing, then yields to the existing transcription watchdog after endpointing.
 Timer revisions prevent a cancelled old callback from racing the refreshed
 timer and resuming playback. The expanded focused command, planner, audio,
 interruption, freshness, delivery, proactive, voice, web, and Voice Lab suite
-passes 153/153. Formal hardware smoke and full acceptance remain pending, and
-the owner still needs a fresh live retry of the formerly failing sequence.
+passes 153/153. The owner's fresh live retry then accepted an orange correction
+and the follow-up “Actually stop talking and make your eye color turquoise
+again.” The latter committed `set_color_hex #40E0D0`; routing took 0.1ms,
+speech-to-transcript took 1.755s, first TTS synthesis took 4.907s, and measured
+speech-end-to-playback was 6.663s. These are measurements for that single turn,
+not a general benchmark. The retry also revealed that a direct command retained
+the preceding turn's 11.982s `turn_plan_ms` display even though no planner ran.
+Generation initialization now clears that field, and the focused latency,
+command-flow, and LLM suites pass 45/45. Formal hardware smoke and full
+acceptance remain pending.
+
 ## 2026-09-07 — conversational appearance tools implemented
 
 Vess now routes ordinary user turns through one bounded `TurnPlan` that chooses

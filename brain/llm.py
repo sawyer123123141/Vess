@@ -1170,6 +1170,7 @@ class ConversationWorker:
             tts_first_synthesis_ms=None,
             tts_first_audio_ms=None,
             speech_end_to_playback_ms=None,
+            turn_plan_ms=None,
         )
         return values
 

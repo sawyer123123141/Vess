@@ -117,11 +117,13 @@ class LatencyTelemetryFollowupTests(unittest.TestCase):
         self.assertEqual(still_first["tts_worker_wait_ms"], 123.4)
         self.assertEqual(still_first["tts_first_synthesis_ms"], 456.7)
 
+        state.update_debug(turn_plan_ms=999.9)
         worker.submit_with_timing("second", {"latency_timing_valid": True})
         second_generation = voice.generations[-1]
         reset = state.debug_snapshot()["values"]
         self.assertIsNone(reset["tts_worker_wait_ms"])
         self.assertIsNone(reset["tts_first_synthesis_ms"])
+        self.assertIsNone(reset["turn_plan_ms"])
 
         worker.handle_synthesis_timing(
             {
