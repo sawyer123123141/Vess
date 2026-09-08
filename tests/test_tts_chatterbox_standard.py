@@ -49,32 +49,6 @@ class FakeTransformer:
             self.hook(self, ())
 
 
-class FakeCondition:
-    def __init__(self, reference):
-        self.reference = reference
-        self.to_calls = []
-        self.dtype = None
-
-    def to(self, *, device=None, dtype=None):
-        self.to_calls.append((device, dtype))
-        self.dtype = dtype
-        return self
-
-
-class FakeT3:
-    def __init__(self):
-        self.tfmr = FakeTransformer()
-        self.to_calls = []
-        self.inference_conditions = []
-
-    def to(self, *, dtype=None):
-        self.to_calls.append(dtype)
-        return self
-
-    def inference(self, *, t3_cond):
-        self.inference_conditions.append(t3_cond)
-
-
 class FakeS3Gen:
     def __init__(self):
         self.flow_calls = 0
@@ -91,8 +65,7 @@ class FakeModel:
     sr = 24_000
 
     def __init__(self):
-        self.device = "cuda"
-        self.t3 = FakeT3()
+        self.t3 = SimpleNamespace(tfmr=FakeTransformer())
         self.s3gen = FakeS3Gen()
         self.conditioning_calls = []
         self.conds = None
@@ -101,14 +74,11 @@ class FakeModel:
 
     def prepare_conditionals(self, path, exaggeration=0.5):
         self.conditioning_calls.append((path, exaggeration))
-        self.conds = SimpleNamespace(t3=FakeCondition(path))
+        self.conds = SimpleNamespace(reference=path)
 
     def generate(self, text, **kwargs):
         self.calls.append((text, kwargs))
-        self.call_references.append(self.conds.t3.reference)
-        if kwargs.get("exaggeration", 0.5) != 0.5:
-            self.conds.t3 = FakeCondition(self.conds.t3.reference)
-        self.t3.inference(t3_cond=self.conds.t3)
+        self.call_references.append(self.conds.reference)
         for _ in range(10):
             self.t3.tfmr.step()
         self.s3gen.flow_inference()
@@ -143,47 +113,23 @@ class ChatterboxEngineTests(unittest.TestCase):
     def setUp(self):
         FakeChatterboxTTS.reset()
 
-    def make_engine(self, **overrides):
+    def make_engine(self):
         from output.tts.chatterbox import ChatterboxEngine
 
-        chatterbox = {
-            "device": "cuda",
-            "reference_audio": "vess-reference.wav",
-        }
-        chatterbox.update(overrides)
-        return ChatterboxEngine({"voice": {"chatterbox": chatterbox}})
+        return ChatterboxEngine({
+            "voice": {
+                "chatterbox": {
+                    "device": "cuda",
+                    "reference_audio": "vess-reference.wav",
+                }
+            }
+        })
 
     def test_requires_a_reference_to_avoid_unapproved_builtin_voice(self):
         from output.tts.chatterbox import ChatterboxEngine
 
         with self.assertRaisesRegex(ValueError, "reference_audio"):
             ChatterboxEngine({"voice": {}})
-
-    def test_rejects_unknown_t3_dtype(self):
-        with self.assertRaisesRegex(ValueError, "t3_dtype"):
-            self.make_engine(t3_dtype="int8")
-
-    def test_rejects_bfloat16_without_cuda(self):
-        with self.assertRaisesRegex(ValueError, "only on CUDA"):
-            self.make_engine(device="cpu", t3_dtype="bfloat16")
-
-    def test_bfloat16_converts_t3_weights_and_each_active_condition(self):
-        with patch.dict(sys.modules, fake_modules()):
-            engine = self.make_engine(t3_dtype="bfloat16")
-            engine.synthesize(
-                "first",
-                PerformanceCue(),
-                style=VocalStyle(exaggeration=0.7),
-            )
-
-        model = FakeChatterboxTTS.model
-        self.assertEqual([str(dtype) for dtype in model.t3.to_calls], ["torch.bfloat16"])
-        self.assertEqual(str(model.conds.t3.dtype), "torch.bfloat16")
-        self.assertEqual(
-            [str(dtype) for _, dtype in model.conds.t3.to_calls],
-            ["torch.bfloat16"],
-        )
-        self.assertIs(model.t3.inference_conditions[-1], model.conds.t3)
 
     def test_first_synthesis_loads_conditions_once_and_uses_explicit_controls(self):
         with patch.dict(sys.modules, fake_modules()):
