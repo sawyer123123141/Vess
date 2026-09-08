@@ -33,9 +33,20 @@ ten-step decoder rather than holding the new planner and serial TTS queue until
 the full stage completes.
 
 Focused planner, command, LLM, delivery, interruption, freshness, cancellation,
-and TTS coverage passes 119/119. The protected config and voice corpus remain
-unchanged. A fresh integrated FP32 live retry is required; formal hardware
-smoke and full acceptance remain pending.
+and TTS coverage passes 119/119. The owner's fresh integrated FP32 retry then
+completed the exact barge-in scenario and was judged "a lil slow but a whole
+lot better" and usable. The interrupt transcript committed, cancelled the
+audible generation, and discarded its obsolete prepared clause. The replacement
+turn remained conversationally active: speech-to-transcript took 866.0ms,
+planning completed in 1.752s, the first LLM clause was ready at 2.079s, the TTS
+worker wait was 0.1ms, standard Chatterbox synthesized the first clause in
+4.620s, and playback began 7.567s after speech ended. These are measurements
+for this accepted retry only. Standard-Chatterbox synthesis is now the largest
+observed warm-turn cost, and no broader latency improvement is claimed.
+
+The protected config and voice corpus remain unchanged. Formal hardware smoke
+and full acceptance remain pending.
+
 ## 2026-09-07 — appearance commands can complete silently
 
 The accepted live retry still synthesized “Hex 40E0D0.” for 4.907s after the
