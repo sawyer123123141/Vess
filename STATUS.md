@@ -21,12 +21,22 @@ produced and registry-validated `set_color_hex #40E0D0` in all three runs.
 Observed planner durations were 1.433s, 0.932s, and 0.932s on this machine; these
 are feasibility observations, not a benchmark or general speed claim.
 
+The owner's live preview confirmed successful turquoise and orange changes, a
+joined exact-hex change, large and small pupils, and increased brightness. The
+recorded dialogue also exposed two recognition errors: “No, orange” became “No,
+Orin,” which missed the correction, and the first spoken hex was split across
+utterances and became invalid `SF00AA`. Vess correctly refused the invalid hex.
+The planner now resolves obvious phonetic argument damage only when recent tool
+context expects that value; the exact recorded “No, Orin” case produced and
+registry-validated `set_color orange` in three of three non-mutating local
+probes. Rejected tool arguments now ask the owner to repeat the appearance and
+value instead of giving a vague failure.
+
 The focused command, planning, atomic commit, error cleanup, interruption,
 freshness, memory, delivery, performance, voice, web-endpoint, proactive, and
 Voice Lab suite passes 123/123. Hardware smoke and full acceptance remain
-pending. The owner still needs to restart Vess and visually confirm the
-ambiguous-request plus “I said turquoise” flow, exact hex, and interruption of
-a contextual plan.
+pending. A restarted live preview still needs to confirm the phonetic-correction
+follow-up; interruption of a contextual plan also remains a live-review gap.
 
 ## 2026-09-07 — conversational tool loop design approved
 

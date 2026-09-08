@@ -11,7 +11,7 @@ CONFIG = {"llm": {"model": "qwen2.5:7b", "keep_alive": -1}}
 CATALOG = {
     "set_color": {
         "arguments": {
-            "name": {"type": "string", "values": ["blue", "red"]}
+            "name": {"type": "string", "values": ["blue", "red", "orange"]}
         }
     },
     "set_color_hex": {
@@ -68,6 +68,8 @@ class TurnPlanningTests(unittest.TestCase):
         self.assertEqual(payload["options"]["temperature"], 0.0)
         self.assertEqual(payload["options"]["seed"], 0)
         self.assertIn("answer supplies the missing argument", prompt)
+        self.assertIn("speech recognition", prompt.lower())
+        self.assertIn("No, Orin", prompt)
         self.assertIn(json.dumps(CATALOG, sort_keys=True), prompt)
         self.assertIn("User: I want your iCloud to be torque always.", prompt)
         self.assertIn("Vess: Could you clarify what color you meant?", prompt)

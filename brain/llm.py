@@ -52,7 +52,7 @@ _INTERRUPTED_HISTORY_WARNING = (
     "Vess had started another clause but was interrupted; do not assume the user heard all of it."
 )
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
-_COMMAND_FAILURE = "I couldn't apply that appearance change."
+_COMMAND_FAILURE = "I didn't catch the setting clearly. Try saying the appearance and value again."
 _PLAN_FAILURE = "Sorry, I lost track of that. Try again?"
 
 
@@ -379,7 +379,11 @@ class OllamaClient:
             "Treat a brief correction or answer as part of that request when history "
             "shows Vess asked for clarification. If the current answer supplies the "
             "missing argument, complete the pending action with the matching available "
-            "tool. When false, tool_call must be null. When true, tool_call must contain "
+            "tool. Input comes from speech recognition. Only when recent context clearly "
+            "expects a tool argument, correct an obvious phonetic transcription to a "
+            "valid catalog value; for example, after an eye-color correction, "
+            "'No, Orin' can mean orange. Never repair ordinary conversation this way. "
+            "When false, tool_call must be null. When true, tool_call must contain "
             "exactly name and arguments. Never invent a command.\n"
             f"Available catalog: {json.dumps(catalog, sort_keys=True)}\n"
             f"Recent delivered conversation:\n{history or '(none)'}\n"

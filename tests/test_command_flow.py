@@ -158,7 +158,7 @@ class CommandFlowTests(unittest.TestCase):
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual(
             [text for _, text in voice.clauses],
-            ["I couldn't apply that appearance change."],
+            ["I didn't catch the setting clearly. Try saying the appearance and value again."],
         )
         with state.locked():
             self.assertIsNone(state.color)
