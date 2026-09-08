@@ -2,6 +2,18 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — appearance commands can complete silently
+
+The accepted live retry still synthesized “Hex 40E0D0.” for 4.907s after the
+owner explicitly said “stop talking.” Appearance commands now recognize that
+silence modifier, commit the validated state change immediately, drain the
+generation without enqueueing TTS, and record `silent_command_completed` for
+operator evidence. The exact live compound sentence also resolves locally from
+a fresh conversation instead of requiring earlier appearance context. The
+focused command, delivery, interruption, freshness, LLM, and latency suites
+pass 74/74. Live visual confirmation and formal hardware/full acceptance remain
+pending; no general latency improvement is claimed.
+
 ## 2026-09-07 — live tool retry hardened after false claims and dropped barge-ins
 
 The owner's second live preview was materially buggy. Multiple turquoise eye

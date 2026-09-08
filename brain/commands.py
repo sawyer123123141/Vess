@@ -331,6 +331,12 @@ def _command_verb_index(tokens: list[str]) -> int | None:
     if index < len(tokens) and tokens[index] == "please":
         index += 1
 
+    if index < len(tokens) and tokens[index] == "actually":
+        index += 1
+
+    if tokens[index : index + 3] == ["stop", "talking", "and"]:
+        index += 3
+
     if index + 1 < len(tokens) and tokens[index : index + 2] == ["i", "want"]:
         return index + 1
 

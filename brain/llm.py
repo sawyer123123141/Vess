@@ -54,6 +54,14 @@ _INTERRUPTED_HISTORY_WARNING = (
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
 _COMMAND_FAILURE = "I didn't catch the setting clearly. Try saying the appearance and value again."
 _PLAN_FAILURE = "Sorry, I lost track of that. Try again?"
+_SILENT_COMMAND_PHRASES = (
+    "stop talking",
+    "do not say anything",
+    "don't say anything",
+    "silently",
+    "without speaking",
+    "without saying anything",
+)
 
 
 @dataclass(frozen=True)
@@ -738,6 +746,7 @@ class ConversationWorker:
                     generation_id,
                     call,
                     llm_started_at,
+                    silent=_requests_silent_command(user_request),
                 )
                 return
 
@@ -898,7 +907,12 @@ class ConversationWorker:
             generation_id=generation_id,
             name=call.name,
         )
-        return self._execute_command(generation_id, call, llm_started_at)
+        return self._execute_command(
+            generation_id,
+            call,
+            llm_started_at,
+            silent=_requests_silent_command(user_request),
+        )
 
     def _try_contextual_command(
         self,
@@ -926,7 +940,12 @@ class ConversationWorker:
             name=call.name,
             contextual=True,
         )
-        return self._execute_command(generation_id, call, llm_started_at)
+        return self._execute_command(
+            generation_id,
+            call,
+            llm_started_at,
+            silent=_requests_silent_command(user_request),
+        )
 
     def _is_unresolved_appearance_request(self, user_request: str) -> bool:
         registry = self._command_registry
@@ -946,6 +965,8 @@ class ConversationWorker:
         generation_id: int,
         call: CommandCall,
         llm_started_at: float,
+        *,
+        silent: bool = False,
     ) -> bool:
         registry = self._command_registry
         if registry is None:
@@ -985,6 +1006,18 @@ class ConversationWorker:
             generation_id=generation_id,
             **result.event_payload,
         )
+        if silent:
+            with self._state.locked():
+                self._state.thinking = False
+            self._delivery.llm_finished(generation_id)
+            self._voice.finish_generation(generation_id)
+            self._state.record_debug(
+                "silent_command_completed",
+                generation_id=generation_id,
+                name=call.name,
+            )
+            self._state.record_debug("llm_complete", generation_id=generation_id)
+            return True
         self._deliver_local_response(
             generation_id,
             result.spoken_response,
@@ -1246,6 +1279,13 @@ class ConversationWorker:
         self._state.record_debug(
             "mood_changed", previous_mood=previous_mood, mood=mood
         )
+
+
+def _requests_silent_command(text: str) -> bool:
+    normalized = " ".join(text.casefold().replace("’", "'").split())
+    if "don't stop talking" in normalized or "do not stop talking" in normalized:
+        return False
+    return any(phrase in normalized for phrase in _SILENT_COMMAND_PHRASES)
 
 
 def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:

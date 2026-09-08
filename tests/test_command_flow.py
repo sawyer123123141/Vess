@@ -90,6 +90,37 @@ class CommandFlowTests(unittest.TestCase):
             [event["event"] for event in state.debug_snapshot()["events"]],
         )
 
+    def test_stop_talking_modifier_executes_command_without_speech(self) -> None:
+        state = State()
+        log = RecordingLog()
+        client = RecordingClient(plan=TurnPlan("neutral", False, None))
+        voice = DeliveringVoice()
+        worker = _worker(state, client, voice, log=log)
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit(
+            "Actually stop talking and make your eye color turquoise again."
+        )
+        worker.close()
+
+        with state.locked():
+            self.assertEqual(state.color, (64, 224, 208))
+        self.assertEqual(client.plan_requests, [])
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(voice.clauses, [])
+        self.assertEqual(voice.finished_generations, [1])
+        self.assertIn(
+            (
+                "command_executed",
+                {"name": "set_color_hex", "arguments": {"hex": "#40E0D0"}},
+            ),
+            log.events,
+        )
+        names = [event["event"] for event in state.debug_snapshot()["events"]]
+        self.assertIn("silent_command_completed", names)
+        self.assertNotIn("llm_first_clause", names)
+
     def test_relative_brightness_command_still_bypasses_planner(self) -> None:
         state = State()
         client = RecordingClient(plan=TurnPlan("neutral", False, None))
@@ -304,6 +335,7 @@ class BlockingPlannerClient:
 class DeliveringVoice:
     def __init__(self) -> None:
         self.clauses = []
+        self.finished_generations = []
         self.delivery_callback = None
 
     def begin_generation(self, generation_id: int) -> None:
@@ -323,6 +355,7 @@ class DeliveringVoice:
             )
 
     def finish_generation(self, generation_id: int) -> None:
+        self.finished_generations.append(generation_id)
         if self.delivery_callback is not None:
             self.delivery_callback(
                 "generation_playback_drained",
