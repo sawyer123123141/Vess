@@ -19,9 +19,14 @@ now receives the existing configured wake variants as decoding hotwords. This
 keeps the existing wake-distance gate intact while giving transcription a hint
 to retain and spell the name. The expanded focused audio, wake, command,
 delivery, interruption, freshness, LLM, and latency suites pass 99/99. A live
-retry is still required before claiming wake recognition improved. Formal
-hardware/full acceptance remains pending; no general latency improvement is
-claimed.
+retry then captured “hey best, stop talking and make your eye color orange,”
+accepted the configured wake variant at edit distance 0, committed orange, and
+completed silently on the first recorded command attempt. Speech-to-transcript
+was 827.6ms and dispatch-to-commit was approximately 1.5ms for this single turn.
+Unrelated room speech in the same run remained rejected by the wake gate. The
+owner accepted the result. These observations establish this command path only;
+formal hardware/full acceptance remains pending and no general latency
+improvement is claimed.
 
 ## 2026-09-07 — live tool retry hardened after false claims and dropped barge-ins
 
