@@ -1,6 +1,42 @@
 # Status
 
 Update this at the end of every session. Newest at the top.
+## 2026-09-08 — persistent BF16 T3 candidate reduces warm TTS cost
+
+A same-process, same-seed standard-Chatterbox probe found that the installed
+model declares BF16 in its T3 configuration but loads both T3 and S3Gen
+parameters as FP32. Per-call T3 autocasting was rejected: across two matched
+neutral runs, FP16 averaged 3.630s and BF16 3.333s against the 2.740s FP32
+baseline, while peak allocation increased from about 3427MiB to 4391MiB.
+Forcing English T3 to omit unused attention outputs was also 3.4% slower, and
+reducing the S3Gen decoder from 10 to 6 steps saved only 5.8% with inconsistent
+per-phrase results. Zero CFG is incompatible with the installed T3 inference
+path because that path assumes a duplicated classifier-free-guidance batch.
+None of those routes changed production code.
+
+Converting the loaded T3 weights and its active condition to persistent BF16
+avoids per-call conversion. Across neutral, happy, and sad phrases with two
+matched seeds each, mean synthesis fell from 3.913s to 3.503s (10.5%). The
+per-mood means improved by 3.3%, 8.3%, and 17.7%, respectively. Peak TTS-only
+CUDA allocation fell from 3437MiB to 2421MiB, about 1.0GiB or 29.6%. These are
+six isolated TTS measurements on the owner's RTX 3070, not an integrated
+latency claim. Generated duration changed slightly for some matched samples, so
+human voice-quality review remains required.
+
+The standard-Chatterbox adapter now accepts the explicit opt-in setting
+voice.chatterbox.t3_dtype = bfloat16. FP32 remains the default. On load, only
+T3 weights and T3 conditions are converted; S3Gen stays FP32. Every active
+condition is recast at the T3 inference boundary so mood exaggeration and
+alternate reference changes cannot reintroduce FP32 conditions. Non-CUDA and
+unknown values fail closed. The focused standard adapter test failed before
+implementation and passes afterward; the broader voice, expression,
+cancellation, freshness, and TTS pipeline set passes 50/50.
+
+Evidence is under
+artifacts/voice-lab/bf16-weight-probe/20260908T222138Z and
+artifacts/voice-lab/precision-probe/20260908T220607Z (ignored runtime
+artifacts). The protected production config remains unchanged. Live BF16 voice
+review, formal hardware smoke, and full acceptance remain pending.
 
 ## 2026-09-07 — appearance commands can complete silently
 

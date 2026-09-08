@@ -23,6 +23,15 @@ class ChatterboxEngine:
     def __init__(self, config: dict[str, Any]) -> None:
         chatterbox = config.get("voice", {}).get("chatterbox", {})
         self._device = str(chatterbox.get("device", "cuda"))
+        self._t3_dtype = str(chatterbox.get("t3_dtype", "float32")).strip().lower()
+        if self._t3_dtype not in {"float32", "bfloat16"}:
+            raise ValueError(
+                "voice.chatterbox.t3_dtype must be 'float32' or 'bfloat16'"
+            )
+        if self._t3_dtype == "bfloat16" and not self._device.startswith("cuda"):
+            raise ValueError(
+                "voice.chatterbox.t3_dtype 'bfloat16' is supported only on CUDA"
+            )
         reference = str(chatterbox.get("reference_audio", "")).strip()
         if not reference:
             raise ValueError(
@@ -50,6 +59,7 @@ class ChatterboxEngine:
                 self._reference_audio,
                 exaggeration=NEUTRAL_VOCAL_STYLE.exaggeration,
             )
+            self._configure_t3_dtype(self._model)
             self._conditionals_by_reference[self._reference_audio] = self._model.conds
         return self._model
 
@@ -124,6 +134,29 @@ class ChatterboxEngine:
             self._result(model, waveform),
             resolved.prelude_audio,
         )
+
+    def _configure_t3_dtype(self, model: Any) -> None:
+        if self._t3_dtype == "float32":
+            return
+
+        import torch
+
+        dtype = torch.bfloat16
+        model.t3.to(dtype=dtype)
+        model.conds.t3 = model.conds.t3.to(device=self._device, dtype=dtype)
+        original_inference = model.t3.inference
+
+        def inference_with_t3_dtype(*args: object, **kwargs: object) -> object:
+            condition = kwargs.get("t3_cond")
+            if condition is not None:
+                condition = condition.to(device=self._device, dtype=dtype)
+                kwargs["t3_cond"] = condition
+                model.conds.t3 = condition
+            return original_inference(*args, **kwargs)
+
+        model.t3.inference = inference_with_t3_dtype
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def _select_reference(self, model: Any, reference: str | None) -> None:
         path = self._resolve_path(reference) if reference else self._reference_audio
