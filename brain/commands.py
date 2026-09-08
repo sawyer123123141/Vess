@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Any
 
 
@@ -12,6 +13,24 @@ _PUPIL_SCALES = {"small": 0.65, "normal": 1.0, "large": 1.35}
 _BRIGHTNESS_STEP = 0.15
 _BRIGHTNESS_MIN = 0.25
 _BRIGHTNESS_MAX = 1.0
+_COMMON_COLOR_HEX = {
+    "neon pink": "#FF69B4",
+    "turquoise": "#40E0D0",
+}
+_APPEARANCE_WORDS = {
+    "brightness",
+    "bright",
+    "brighter",
+    "color",
+    "colour",
+    "dim",
+    "dimmer",
+    "eye",
+    "eyes",
+    "hex",
+    "pupil",
+    "pupils",
+}
 
 
 @dataclass(frozen=True)
@@ -109,12 +128,11 @@ class CommandRegistry:
             if hex_color is not None:
                 return CommandCall("set_color_hex", {"hex": hex_color})
 
-        colors = [name for name in self._colors if name in tail]
-        if len(colors) == 1:
-            return CommandCall("set_color", {"name": colors[0]})
+        color_call = self._match_color(tail)
+        if color_call is not None:
+            return color_call
 
-        appearance_words = {"color", "colour", "eye", "eyes"}
-        if verb == "reset" and appearance_words.intersection(tail):
+        if verb == "reset" and {"color", "colour", "eye", "eyes"}.intersection(tail):
             return CommandCall("reset_color", {})
 
         if "brighter" in tail or (
@@ -134,6 +152,92 @@ class CommandRegistry:
             if {"normal", "default", "reset"}.intersection(tail):
                 return CommandCall("set_pupil_size", {"size": "normal"})
         return None
+
+    def match_contextual(self, text: str, turns: Any) -> CommandCall | None:
+        """Resolve a short correction only when recent dialogue expects appearance input."""
+        tokens = _tokens(text)
+        if not _is_correction(tokens) or not self._has_recent_appearance_context(turns):
+            return None
+        return self._match_color(tokens, allow_fuzzy=True)
+
+    def is_unresolved_appearance_request(self, text: str, turns: Any) -> bool:
+        """Identify appearance actions that must fail closed instead of entering chat."""
+        if self.match_explicit(text) is not None:
+            return False
+        if self.match_contextual(text, turns) is not None:
+            return False
+
+        tokens = _tokens(text)
+        if not tokens:
+            return False
+        verb_index = _command_verb_index(tokens)
+        normalized = " ".join(tokens)
+        has_appearance_value = bool(
+            _APPEARANCE_WORDS.intersection(tokens)
+            or any(name in tokens for name in self._colors)
+            or any(name in normalized for name in _COMMON_COLOR_HEX)
+        )
+        if verb_index is not None and has_appearance_value:
+            return True
+
+        if not self._has_recent_appearance_context(turns):
+            return False
+        if _is_correction(tokens):
+            return True
+        return len(tokens) <= 3 and (
+            verb_index is not None or bool(_APPEARANCE_WORDS.intersection(tokens))
+        )
+
+    def _match_color(
+        self,
+        tokens: list[str],
+        *,
+        allow_fuzzy: bool = False,
+    ) -> CommandCall | None:
+        configured = [name for name in self._colors if name in tokens]
+        if len(configured) == 1:
+            return CommandCall("set_color", {"name": configured[0]})
+        if configured:
+            return None
+
+        normalized = " ".join(tokens)
+        common = [name for name in _COMMON_COLOR_HEX if name in normalized]
+        if len(common) == 1:
+            return CommandCall(
+                "set_color_hex",
+                {"hex": _COMMON_COLOR_HEX[common[0]]},
+            )
+        if common or not allow_fuzzy:
+            return None
+
+        scored: list[tuple[float, str]] = []
+        for token in tokens:
+            for name in self._colors:
+                scored.append((SequenceMatcher(None, token, name).ratio(), name))
+        scored.sort(reverse=True)
+        if not scored or scored[0][0] < 0.58:
+            return None
+        runner_up = next(
+            (score for score, name in scored[1:] if name != scored[0][1]),
+            0.0,
+        )
+        if scored[0][0] - runner_up < 0.15:
+            return None
+        return CommandCall("set_color", {"name": scored[0][1]})
+
+    def _has_recent_appearance_context(self, turns: Any) -> bool:
+        recent = list(turns)[-3:]
+        for turn in reversed(recent):
+            text = f"{getattr(turn, 'user', '')} {getattr(turn, 'assistant', '')}"
+            tokens = _tokens(text)
+            normalized = " ".join(tokens)
+            if (
+                _APPEARANCE_WORDS.intersection(tokens)
+                or any(name in tokens for name in self._colors)
+                or any(name in normalized for name in _COMMON_COLOR_HEX)
+            ):
+                return True
+        return False
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""
@@ -242,6 +346,14 @@ def _command_verb_index(tokens: list[str]) -> int | None:
     if index < len(tokens) and tokens[index] in _CONTROL_VERBS:
         return index
     return None
+
+
+def _is_correction(tokens: list[str]) -> bool:
+    return bool(tokens) and (
+        tokens[0] in {"no", "actually"}
+        or "meant" in tokens
+        or "said" in tokens
+    )
 
 
 def _tokens(value: str) -> list[str]:

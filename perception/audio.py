@@ -467,16 +467,27 @@ class AudioLoop:
             return
 
         candidate = bool(self._interruption_detector.push(processed))
+        candidate_started = False
         if candidate and not self._barge_in_capture_active:
             accepted = bool(self._turn_coordinator.on_candidate())
             if accepted:
                 self._barge_in_capture_active = True
+                candidate_started = True
             else:
                 self._interruption_detector.reset()
                 self._barge_in_assembler.reset()
 
         utterance = self._barge_in_assembler.push_with_timing(processed)
         status = self._barge_in_assembler.status()
+        if (
+            self._barge_in_capture_active
+            and bool(status["vad_active"])
+            and not candidate_started
+        ):
+            progress = getattr(self._turn_coordinator, "on_capture_progress", None)
+            if callable(progress):
+                progress()
+
         peak = float(np.max(np.abs(processed))) if processed.size else 0.0
         self._state.update_debug(
             audio_ignored=False,

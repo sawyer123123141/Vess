@@ -3,7 +3,7 @@
 import unittest
 
 from brain.commands import CommandCall, CommandRegistry
-from state import State
+from state import ConversationTurn, State
 
 
 class CommandRegistryTests(unittest.TestCase):
@@ -15,6 +15,7 @@ class CommandRegistryTests(unittest.TestCase):
                     "colors": {
                         "blue": [10, 20, 30],
                         "red": [200, 40, 30],
+                        "orange": [255, 170, 80],
                     }
                 }
             },
@@ -29,7 +30,7 @@ class CommandRegistryTests(unittest.TestCase):
                     "arguments": {
                         "name": {
                             "type": "string",
-                            "values": ["blue", "red"],
+                            "values": ["blue", "red", "orange"],
                         }
                     }
                 },
@@ -66,6 +67,9 @@ class CommandRegistryTests(unittest.TestCase):
             "change your eye color to red": CommandCall(
                 "set_color", {"name": "red"}
             ),
+            "I want orange eyes, not turquoise": CommandCall(
+                "set_color", {"name": "orange"}
+            ),
             "reset your eye color": CommandCall("reset_color", {}),
             "set your eye color to hex FF00AA": CommandCall(
                 "set_color_hex", {"hex": "#FF00AA"}
@@ -100,6 +104,79 @@ class CommandRegistryTests(unittest.TestCase):
         ):
             with self.subTest(utterance=utterance):
                 self.assertIsNone(self.registry.match_explicit(utterance))
+
+    def test_common_unconfigured_colors_are_resolved_locally(self) -> None:
+        self.assertEqual(
+            self.registry.match_explicit(
+                "I want your eye color to be turquoise"
+            ),
+            CommandCall("set_color_hex", {"hex": "#40E0D0"}),
+        )
+        self.assertEqual(
+            self.registry.match_explicit("make your eyes neon pink"),
+            CommandCall("set_color_hex", {"hex": "#FF69B4"}),
+        )
+
+    def test_short_color_corrections_require_recent_appearance_context(self) -> None:
+        turns = [
+            ConversationTurn(
+                1.0,
+                "I want your eye color to be turquoise.",
+                "Turquoise sounds nice.",
+            )
+        ]
+
+        self.assertEqual(
+            self.registry.match_contextual("No orange.", turns),
+            CommandCall("set_color", {"name": "orange"}),
+        )
+        self.assertEqual(
+            self.registry.match_contextual(
+                "I said eye color, I want your eye color to be turquoise.",
+                turns,
+            ),
+            CommandCall("set_color_hex", {"hex": "#40E0D0"}),
+        )
+        self.assertEqual(
+            self.registry.match_contextual("No, Orin.", turns),
+            CommandCall("set_color", {"name": "orange"}),
+        )
+        self.assertIsNone(self.registry.match_contextual("No, Orin.", []))
+        self.assertIsNone(
+            self.registry.match_contextual(
+                "No, Orin.",
+                [ConversationTurn(1.0, "Tell me a joke.", "Okay.")],
+            )
+        )
+
+    def test_unresolved_appearance_actions_are_identified_without_catching_chat(self) -> None:
+        turns = [
+            ConversationTurn(
+                1.0,
+                "Set your eye color.",
+                "I didn't catch the setting clearly.",
+            )
+        ]
+
+        self.assertTrue(
+            self.registry.is_unresolved_appearance_request(
+                "I want your eye color to be chartreuse", []
+            )
+        )
+        self.assertTrue(
+            self.registry.is_unresolved_appearance_request("color", turns)
+        )
+        self.assertTrue(
+            self.registry.is_unresolved_appearance_request("Make your.", turns)
+        )
+        self.assertFalse(
+            self.registry.is_unresolved_appearance_request("make me laugh", [])
+        )
+        self.assertFalse(
+            self.registry.is_unresolved_appearance_request(
+                "orange is my favorite color", []
+            )
+        )
 
     def test_validate_accepts_only_exact_allowlisted_call_shape(self) -> None:
         self.assertEqual(

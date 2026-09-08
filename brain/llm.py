@@ -676,6 +676,13 @@ class ConversationWorker:
             ):
                 return
 
+            if self._try_contextual_command(
+                generation_id,
+                user_request,
+                llm_started_at,
+            ):
+                return
+
             plan = self._plan_turn(generation_id, user_request)
             if not self._is_latest(generation_id):
                 self._state.record_debug(
@@ -688,6 +695,17 @@ class ConversationWorker:
                     generation_id,
                     _PLAN_FAILURE,
                     llm_started_at,
+                )
+                return
+
+            if not plan.tool_intent and self._is_unresolved_appearance_request(
+                user_request
+            ):
+                self._finish_nonexecuted_command(
+                    generation_id,
+                    user_request,
+                    llm_started_at,
+                    reason="unresolved_appearance_request",
                 )
                 return
 
@@ -881,6 +899,47 @@ class ConversationWorker:
             name=call.name,
         )
         return self._execute_command(generation_id, call, llm_started_at)
+
+    def _try_contextual_command(
+        self,
+        generation_id: int,
+        user_request: str,
+        llm_started_at: float,
+    ) -> bool:
+        registry = self._command_registry
+        matcher = getattr(registry, "match_contextual", None)
+        if not callable(matcher):
+            return False
+        max_age_seconds, max_turns = _memory_limits(self._config)
+        turns = recent_conversation_turns(
+            self._state,
+            max_age_seconds=max_age_seconds,
+            max_turns=max_turns,
+        )
+        call = matcher(user_request, turns)
+        if call is None:
+            return False
+        self._state.record_debug(
+            "command_matched",
+            request=user_request,
+            generation_id=generation_id,
+            name=call.name,
+            contextual=True,
+        )
+        return self._execute_command(generation_id, call, llm_started_at)
+
+    def _is_unresolved_appearance_request(self, user_request: str) -> bool:
+        registry = self._command_registry
+        checker = getattr(registry, "is_unresolved_appearance_request", None)
+        if not callable(checker):
+            return False
+        max_age_seconds, max_turns = _memory_limits(self._config)
+        turns = recent_conversation_turns(
+            self._state,
+            max_age_seconds=max_age_seconds,
+            max_turns=max_turns,
+        )
+        return bool(checker(user_request, turns))
 
     def _execute_command(
         self,

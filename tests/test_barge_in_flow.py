@@ -54,6 +54,17 @@ class FakeTimerFactory:
         return timer
 
 
+class ManualClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def __call__(self) -> float:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += seconds
+
+
 class RecordingLog:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict[str, object]]] = []
@@ -174,7 +185,13 @@ class InterruptiblePlayer:
 
 
 class BargeInFlowTests(unittest.TestCase):
-    def _stack(self, responses: list[str], *, pause_on_calls: set[int]):
+    def _stack(
+        self,
+        responses: list[str],
+        *,
+        pause_on_calls: set[int],
+        clock=None,
+    ):
         state = State()
         log = RecordingLog()
         player = InterruptiblePlayer(pause_on_calls)
@@ -214,6 +231,7 @@ class BargeInFlowTests(unittest.TestCase):
             false_timeout_seconds=2.0,
             decision_watchdog_seconds=5.0,
             timer_factory=timers,
+            clock=clock or time.perf_counter,
         )
         voice.start()
         conversation.start()
@@ -284,6 +302,39 @@ class BargeInFlowTests(unittest.TestCase):
         turn = state.conversation_turns[0]
         self.assertEqual((turn.user, turn.assistant), ("continue", "Keep going."))
         self.assertEqual(turn.status, "completed")
+
+    def test_long_spoken_interruption_refreshes_false_timeout(self) -> None:
+        clock = ManualClock()
+        state, log, player, timers, _, voice, conversation, coordinator = self._stack(
+            ["Interrupted response."],
+            pause_on_calls={1},
+            clock=clock,
+        )
+
+        conversation.submit("first")
+        self.assertTrue(player.pause_started.wait(timeout=1.0))
+        self.assertTrue(coordinator.on_candidate())
+        original_timer = timers.timers[0]
+
+        clock.advance(1.1)
+        coordinator.on_capture_progress()
+        refreshed_timer = timers.timers[1]
+
+        self.assertTrue(original_timer.cancelled)
+        self.assertTrue(refreshed_timer.started)
+        original_timer.callback()
+        self.assertNotIn(
+            "barge_in_false_interruption",
+            [event for event, _ in log.events],
+        )
+        self.assertEqual(player.resumed_generations, [])
+
+        refreshed_timer.fire()
+        self.assertTrue(player.resume_started.wait(timeout=1.0))
+        self.assertEqual(player.resumed_generations, [1])
+        conversation.close()
+        voice.close()
+        coordinator.close()
 
     def test_slow_transcription_does_not_false_resume_before_watchdog(self) -> None:
         state, _, player, timers, _, voice, conversation, coordinator = self._stack(

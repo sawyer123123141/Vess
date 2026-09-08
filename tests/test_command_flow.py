@@ -35,6 +35,28 @@ class CommandFlowTests(unittest.TestCase):
         with state.locked():
             self.assertIsNone(state.color)
 
+    def test_unresolved_appearance_request_cannot_fall_through_to_chat(self) -> None:
+        state = State()
+        client = RecordingClient(plan=TurnPlan("neutral", False, None))
+        voice = DeliveringVoice()
+        worker = _worker(state, client, voice)
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("I want your eye color to be chartreuse")
+        worker.close()
+
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            [
+                "I didn't catch the setting clearly. "
+                "Try saying the appearance and value again."
+            ],
+        )
+        with state.locked():
+            self.assertIsNone(state.color)
+
     def test_explicit_command_bypasses_planner_and_uses_delivered_lifecycle(self) -> None:
         state = State()
         log = RecordingLog()
@@ -118,9 +140,13 @@ class CommandFlowTests(unittest.TestCase):
             self.assertEqual(state.color, (64, 224, 208))
         self.assertEqual(client.stream_requests, 0)
         self.assertEqual([text for _, text in voice.clauses], ["Hex 40E0D0."])
-        self.assertEqual(len(client.plan_requests), 1)
-        planned_turns = client.plan_requests[0][1]
-        self.assertEqual(planned_turns[-1].assistant, "Could you clarify what color you meant?")
+        self.assertEqual(client.plan_requests, [])
+        matched = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "command_matched"
+        )
+        self.assertTrue(matched["contextual"])
         self.assertEqual(
             [
                 event

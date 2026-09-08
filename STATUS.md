@@ -2,6 +2,36 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-07 — live tool retry hardened after false claims and dropped barge-ins
+
+The owner's second live preview was materially buggy. Multiple turquoise eye
+requests entered free-form chat and produced claims such as “your new eye color
+is all set” while no command executed and the debug state remained blue. A
+committed “No orange” barge-in once selected blue, and later short corrections
+were treated as chat. A long spoken correction was transcribed correctly only
+after the two-second false-interruption timer had resumed Vess, so the transcript
+was discarded. One affected turn took 10.684s from speech end to playback:
+1.425s in planning and 7.816s synthesizing the unnecessarily long first clause.
+That is evidence for this turn on this machine, not a general benchmark.
+
+Common observed colors (`turquoise` and `neon pink`) now resolve locally to exact
+hex values, skipping both planner and chat. Short exact or phonetically damaged
+color corrections resolve locally only when recent dialogue establishes
+appearance context; the recorded “No, Orin” maps to configured orange, while the
+same phrase in unrelated conversation does nothing. The exact live transcript
+“I want orange eyes, not turquoise” deterministically selects orange. Any
+unresolved appearance action is now blocked from free-form chat and receives the
+honest retry response, preventing another spoken success claim without a state
+commit.
+
+Barge-in capture now reports continued speech to the coordinator. The
+false-interruption timer refreshes at a bounded rate while the utterance is still
+growing, then yields to the existing transcription watchdog after endpointing.
+Timer revisions prevent a cancelled old callback from racing the refreshed
+timer and resuming playback. The expanded focused command, planner, audio,
+interruption, freshness, delivery, proactive, voice, web, and Voice Lab suite
+passes 153/153. Formal hardware smoke and full acceptance remain pending, and
+the owner still needs a fresh live retry of the formerly failing sequence.
 ## 2026-09-07 — conversational appearance tools implemented
 
 Vess now routes ordinary user turns through one bounded `TurnPlan` that chooses

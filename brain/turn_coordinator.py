@@ -32,6 +32,7 @@ class TurnCoordinator:
         decision_watchdog_seconds: float,
         timed_transcript_submit: Callable[[str, dict[str, object]], None] | None = None,
         timer_factory: TimerFactory | None = None,
+        clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self._state = state
         self._event_log = event_log
@@ -42,6 +43,7 @@ class TurnCoordinator:
         self._false_timeout_seconds = max(0.0, float(false_timeout_seconds))
         self._decision_watchdog_seconds = max(0.0, float(decision_watchdog_seconds))
         self._timer_factory = timer_factory or _threading_timer
+        self._clock = clock
 
         self._lock = threading.Lock()
         self._phase = IDLE
@@ -49,6 +51,8 @@ class TurnCoordinator:
         self._candidate_started_at: float | None = None
         self._false_timer: Any | None = None
         self._watchdog_timer: Any | None = None
+        self._false_timer_started_at: float | None = None
+        self._false_timer_revision = 0
 
     def on_candidate(self) -> bool:
         """Request one reversible pause for a credible overlapping-speech candidate."""
@@ -59,7 +63,7 @@ class TurnCoordinator:
                 return True
             self._phase = PENDING_CAPTURE
             self._paused_generation = None
-            self._candidate_started_at = time.perf_counter()
+            self._candidate_started_at = self._clock()
 
         receipt = self._voice.pause_for_interruption()
         if (
@@ -74,9 +78,12 @@ class TurnCoordinator:
             return False
 
         generation_id = receipt.generation_id
+        with self._lock:
+            self._false_timer_revision += 1
+            false_timer_revision = self._false_timer_revision
         false_timer = self._timer_factory(
             self._false_timeout_seconds,
-            lambda: self._on_false_timeout(generation_id),
+            lambda: self._on_false_timeout(generation_id, false_timer_revision),
         )
         discard_after_close = False
         with self._lock:
@@ -85,6 +92,7 @@ class TurnCoordinator:
             elif self._phase == PENDING_CAPTURE and self._paused_generation is None:
                 self._paused_generation = generation_id
                 self._false_timer = false_timer
+                self._false_timer_started_at = self._candidate_started_at
             else:
                 discard_after_close = True
 
@@ -110,6 +118,45 @@ class TurnCoordinator:
             return False
         return True
 
+    def on_capture_progress(self) -> None:
+        """Keep a real, still-growing interruption from timing out mid-sentence."""
+        replacement: Any | None = None
+        old_timer: Any | None = None
+        with self._lock:
+            if (
+                self._phase != PENDING_CAPTURE
+                or self._paused_generation is None
+                or self._false_timer is None
+                or self._false_timeout_seconds <= 0.0
+            ):
+                return
+            now = self._clock()
+            started_at = self._false_timer_started_at
+            if started_at is None:
+                started_at = now
+            if now - started_at < max(self._false_timeout_seconds * 0.5, 0.05):
+                return
+            generation_id = self._paused_generation
+            self._false_timer_revision += 1
+            false_timer_revision = self._false_timer_revision
+            replacement = self._timer_factory(
+                self._false_timeout_seconds,
+                lambda: self._on_false_timeout(
+                    generation_id,
+                    false_timer_revision,
+                ),
+            )
+            old_timer = self._false_timer
+            self._false_timer = replacement
+            self._false_timer_started_at = now
+
+        _cancel_timer(old_timer)
+        replacement.start()
+        self._state.record_debug(
+            "barge_in_capture_progress",
+            generation_id=generation_id,
+        )
+
     def on_utterance_queued_for_transcription(self) -> None:
         """Suspend the ordinary false timeout while transcription is in flight."""
         with self._lock:
@@ -133,6 +180,7 @@ class TurnCoordinator:
             self._phase = PENDING_TRANSCRIBE
             false_timer = self._false_timer
             self._false_timer = None
+            self._false_timer_started_at = None
             self._watchdog_timer = watchdog
 
         _cancel_timer(false_timer)
@@ -197,6 +245,7 @@ class TurnCoordinator:
             self._candidate_started_at = None
             self._false_timer = None
             self._watchdog_timer = None
+            self._false_timer_started_at = None
 
         _cancel_timer(false_timer)
         _cancel_timer(watchdog_timer)
@@ -204,11 +253,16 @@ class TurnCoordinator:
         if generation_id is not None:
             self._voice.commit_interruption(generation_id)
 
-    def _on_false_timeout(self, generation_id: int) -> None:
+    def _on_false_timeout(
+        self,
+        generation_id: int,
+        false_timer_revision: int,
+    ) -> None:
         self._rollback(
             "false_timeout",
             expected_generation=generation_id,
             expected_phase=PENDING_CAPTURE,
+            expected_false_timer_revision=false_timer_revision,
         )
 
     def _on_watchdog(self, generation_id: int) -> None:
@@ -234,10 +288,12 @@ class TurnCoordinator:
         *,
         expected_generation: int | None = None,
         expected_phase: str | None = None,
+        expected_false_timer_revision: int | None = None,
     ) -> None:
         pending = self._take_pending(
             expected_generation=expected_generation,
             expected_phase=expected_phase,
+            expected_false_timer_revision=expected_false_timer_revision,
         )
         if pending is None:
             return
@@ -264,6 +320,7 @@ class TurnCoordinator:
         *,
         expected_generation: int | None = None,
         expected_phase: str | None = None,
+        expected_false_timer_revision: int | None = None,
     ) -> tuple[int, Any | None, Any | None] | None:
         with self._lock:
             if self._phase not in (PENDING_CAPTURE, PENDING_TRANSCRIBE):
@@ -275,6 +332,11 @@ class TurnCoordinator:
                 return None
             if expected_generation is not None and generation_id != expected_generation:
                 return None
+            if (
+                expected_false_timer_revision is not None
+                and self._false_timer_revision != expected_false_timer_revision
+            ):
+                return None
 
             false_timer = self._false_timer
             watchdog_timer = self._watchdog_timer
@@ -283,6 +345,7 @@ class TurnCoordinator:
             self._candidate_started_at = None
             self._false_timer = None
             self._watchdog_timer = None
+            self._false_timer_started_at = None
             return generation_id, false_timer, watchdog_timer
 
     def _set_listening(self, value: bool) -> None:

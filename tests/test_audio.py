@@ -454,6 +454,33 @@ class AudioLoopTests(unittest.TestCase):
         self.assertTrue(state.listening)
         _stop_loop(loop, worker)
 
+    def test_active_overlap_speech_reports_capture_progress(self) -> None:
+        state = State(speaking=True)
+        coordinator = RecordingCoordinator(state, pause_speaking=True)
+        loop = AudioLoop(
+            _small_audio_config(barge_in_enabled=True),
+            state,
+            RecordingLog(),
+            lambda _: None,
+            transcribe=lambda _: "wait",
+            preprocessor=RecordingPreprocessor(),
+            interruption_detector=SequenceDetector([True, False]),
+            turn_coordinator=coordinator,
+        )
+        worker = threading.Thread(target=loop._run, daemon=True)
+        worker.start()
+
+        loop._blocks.put(np.array([0.3, 0.3], dtype=np.float32))
+        self.assertTrue(
+            _wait_until(lambda: coordinator.events[:1] == [("candidate", None)])
+        )
+        loop._blocks.put(np.array([0.3, 0.3], dtype=np.float32))
+
+        self.assertTrue(
+            _wait_until(lambda: ("capture_progress", None) in coordinator.events)
+        )
+        _stop_loop(loop, worker)
+
     def test_overlap_capture_continues_after_candidate_pause_and_transcript_bypasses_wake_gate(self) -> None:
         state = State(speaking=True)
         coordinator = RecordingCoordinator(state, pause_speaking=True)
@@ -657,6 +684,9 @@ class RecordingCoordinator:
             if self.pause_speaking:
                 self.state.speaking = False
         return True
+
+    def on_capture_progress(self) -> None:
+        self.events.append(("capture_progress", None))
 
     def on_utterance_queued_for_transcription(self) -> None:
         self.events.append(("queued", None))
