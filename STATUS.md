@@ -15,10 +15,16 @@ background fact extraction because they state no new user fact.
 The fast path is deliberately narrow so questions such as “what's my next
 step?” remain ordinary conversation. Focused memory, prompt, command, delivery,
 LLM, freshness, and interruption verification passes 119/119. Live latency
-review is pending; no speed result is claimed yet.
+review passed on the owner's CUDA hardware. The accepted turn matched
+`favorite_color`, recalled and prepared its first clause in 13.3ms without a
+turn-plan call, synthesized first audio in 1.255s, and began playback 2.596s
+after speech ended. The earlier comparable recall began playback in 10.756s
+after exhausting a five-second planner bound, so this one warm live sample was
+about 4.1x faster. These values describe one observed before/after pair rather
+than a general benchmark result.
 
 Origin was refreshed before implementation. `origin/main` has no commits absent
-from local `main`, which is 71 commits ahead at this checkpoint. GitHub still
+from local `main`, which is 72 commits ahead at this checkpoint. GitHub still
 has the older stacked PRs #2–#5. Two remote histories are not graph-merged into
 local main: `origin/fix/latest-intent-voice` has one patch-equivalent commit,
 while `origin/fix/audio-detection` has 22 unique historical commits and overlaps
