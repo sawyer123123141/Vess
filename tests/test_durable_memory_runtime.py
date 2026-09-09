@@ -32,6 +32,20 @@ class DurableMemoryRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(result, ["candidate"])
 
+    def test_fact_memory_builder_forwards_observable_storage_events(self) -> None:
+        factory = RecordingMemoryFactory()
+        events: list[tuple[str, dict[str, object]]] = []
+
+        main._build_fact_memory(
+            {},
+            RecordingClient(),
+            factory=factory,
+            event_callback=lambda name, payload: events.append((name, payload)),
+        )
+        factory.event_callback("durable_memory_stored", {"count": 1})
+
+        self.assertEqual(events, [("durable_memory_stored", {"count": 1})])
+
     def test_voice_runtime_passes_memory_to_conversation_and_drains_after_conversation(self) -> None:
         closed: list[str] = []
         memory = RecordingMemory(closed)
@@ -85,11 +99,13 @@ class RecordingMemoryFactory:
     def __init__(self) -> None:
         self.path: Path | None = None
         self.extractor = None
+        self.event_callback = None
         self.memory = object()
 
-    def __call__(self, path: Path, extractor):
+    def __call__(self, path: Path, extractor, *, event_callback=None):
         self.path = path
         self.extractor = extractor
+        self.event_callback = event_callback
         return self.memory
 
 
@@ -131,6 +147,7 @@ class FakeVoice:
         player=None,
         on_delivery=None,
         on_synthesis_timing=None,
+        style_resolver=None,
     ) -> None:
         self.on_delivery = on_delivery
         self.on_synthesis_timing = on_synthesis_timing

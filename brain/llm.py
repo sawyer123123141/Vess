@@ -13,6 +13,7 @@ from urllib import request as url_request
 
 from brain.commands import CommandCall
 from brain.delivery import DeliveryLedger
+from brain.facts import match_memory_request
 from brain.memory import FactCandidate, append_conversation_turn, recent_conversation_turns
 from performance import PerformanceCue, cue_for_label
 
@@ -53,6 +54,10 @@ _INTERRUPTED_HISTORY_WARNING = (
 )
 _LANGUAGE_FALLBACK = "Sorry, that came out wrong."
 _COMMAND_FAILURE = "I didn't catch the setting clearly. Try saying the appearance and value again."
+_MEMORY_UNAVAILABLE = "My lasting memory isn't available right now."
+_MEMORY_NOT_STORED = "I couldn't find a safe, lasting fact to remember."
+_MEMORY_NOT_FOUND = "I couldn't find a matching memory to forget."
+_MEMORY_AMBIGUOUS = "I found more than one related memory. Be more specific about what to forget."
 _SILENT_COMMAND_PHRASES = (
     "stop talking",
     "do not say anything",
@@ -157,8 +162,19 @@ def build_prompt(
             durable_facts = list(
                 durable_memory.relevant_facts(request, limit=5)
             )[:5]
-        except Exception:
+        except Exception as error:
+            state.record_debug(
+                "durable_memory_error",
+                stage="retrieve",
+                error=str(error),
+            )
             durable_facts = []
+        if durable_facts:
+            state.record_debug(
+                "durable_memory_recalled",
+                keys=[str(fact.key) for fact in durable_facts],
+                count=len(durable_facts),
+            )
 
     persona_instruction = config.get("personas", {}).get(persona, "")
     mood_instruction = moods.get(mood, {}).get("prompt", "")
@@ -435,7 +451,10 @@ class OllamaClient:
             f"Known keys: {known}\n"
             f"User utterance: {transcript}"
         )
-        response = self._open(self._payload(prompt, config, stream=False))
+        response = self._open(
+            self._payload(prompt, config, stream=False),
+            timeout=_bounded_fact_timeout(config),
+        )
         try:
             body = json.loads(response.read())
         finally:
@@ -682,6 +701,13 @@ class ConversationWorker:
             generation_id=generation_id,
         )
         try:
+            if self._try_memory_command(
+                generation_id,
+                user_request,
+                llm_started_at,
+            ):
+                return
+
             if self._try_explicit_command(
                 generation_id,
                 user_request,
@@ -925,6 +951,163 @@ class ConversationWorker:
             call,
             llm_started_at,
             silent=_requests_silent_command(user_request),
+        )
+
+    def _try_memory_command(
+        self,
+        generation_id: int,
+        user_request: str,
+        llm_started_at: float,
+    ) -> bool:
+        request = match_memory_request(user_request)
+        if request is None:
+            return False
+        self._state.record_debug(
+            "memory_command_matched",
+            generation_id=generation_id,
+            action=request.action,
+        )
+        memory = self._durable_memory
+        if memory is None:
+            self._record_memory_event(
+                "durable_memory_error",
+                generation_id,
+                {"stage": request.action, "error": "memory unavailable"},
+            )
+            self._deliver_local_response(
+                generation_id,
+                _MEMORY_UNAVAILABLE,
+                llm_started_at,
+            )
+            return True
+
+        try:
+            if request.action == "remember":
+                candidates = memory.extract_explicit(request.subject)
+                with self._request_lock:
+                    if generation_id != self._latest_generation:
+                        stale = True
+                        facts = []
+                    else:
+                        stale = False
+                        facts = memory.store_candidates(request.subject, candidates)
+                if stale:
+                    self._state.record_debug(
+                        "stale_response_cancelled",
+                        generation_id=generation_id,
+                    )
+                    return True
+                if facts:
+                    payload = {
+                        "action": "remember",
+                        "keys": [fact.key for fact in facts],
+                        "count": len(facts),
+                    }
+                    self._record_memory_event(
+                        "durable_memory_stored",
+                        generation_id,
+                        payload,
+                    )
+                    response = "I'll remember that." if len(facts) == 1 else "I'll remember those."
+                else:
+                    self._record_memory_event(
+                        "durable_memory_not_stored",
+                        generation_id,
+                        {"action": "remember", "reason": "no_safe_fact"},
+                    )
+                    response = _MEMORY_NOT_STORED
+            elif request.action == "inspect":
+                facts = (
+                    memory.relevant_facts(request.subject, limit=5)
+                    if request.subject
+                    else memory.list_facts(limit=5)
+                )
+                if not self._is_latest(generation_id):
+                    self._state.record_debug(
+                        "stale_response_cancelled",
+                        generation_id=generation_id,
+                    )
+                    return True
+                payload = {
+                    "action": "inspect",
+                    "keys": [fact.key for fact in facts],
+                    "count": len(facts),
+                }
+                self._record_memory_event(
+                    "durable_memory_recalled",
+                    generation_id,
+                    payload,
+                )
+                response = _memory_inspection_response(facts)
+            else:
+                with self._request_lock:
+                    if generation_id != self._latest_generation:
+                        stale = True
+                        result = None
+                    else:
+                        stale = False
+                        result = memory.forget_relevant(request.subject)
+                if stale:
+                    self._state.record_debug(
+                        "stale_response_cancelled",
+                        generation_id=generation_id,
+                    )
+                    return True
+                assert result is not None
+                if result.status == "forgotten":
+                    payload = {
+                        "action": "forget",
+                        "keys": [fact.key for fact in result.facts],
+                        "count": len(result.facts),
+                    }
+                    self._record_memory_event(
+                        "durable_memory_forgotten",
+                        generation_id,
+                        payload,
+                    )
+                    response = _memory_forget_response(result.facts[0].key)
+                elif result.status == "ambiguous":
+                    self._record_memory_event(
+                        "durable_memory_not_forgotten",
+                        generation_id,
+                        {"action": "forget", "reason": "ambiguous"},
+                    )
+                    response = _MEMORY_AMBIGUOUS
+                else:
+                    self._record_memory_event(
+                        "durable_memory_not_forgotten",
+                        generation_id,
+                        {"action": "forget", "reason": "not_found"},
+                    )
+                    response = _MEMORY_NOT_FOUND
+        except Exception as error:
+            self._record_memory_event(
+                "durable_memory_error",
+                generation_id,
+                {"stage": request.action, "error": str(error)},
+            )
+            response = _MEMORY_UNAVAILABLE
+
+        if not self._is_latest(generation_id):
+            self._state.record_debug(
+                "stale_response_cancelled",
+                generation_id=generation_id,
+            )
+            return True
+        self._deliver_local_response(generation_id, response, llm_started_at)
+        return True
+
+    def _record_memory_event(
+        self,
+        event_type: str,
+        generation_id: int,
+        payload: dict[str, object],
+    ) -> None:
+        self._event_log.append(event_type, payload)
+        self._state.record_debug(
+            event_type,
+            generation_id=generation_id,
+            **payload,
         )
 
     def _try_contextual_command(
@@ -1255,7 +1438,11 @@ class ConversationWorker:
             remembered_turns = len(self._state.conversation_turns)
         self._state.update_debug(short_term_turns=remembered_turns)
 
-        if self._durable_memory is not None and user_request.strip():
+        if (
+            self._durable_memory is not None
+            and user_request.strip()
+            and match_memory_request(user_request) is None
+        ):
             try:
                 self._durable_memory.remember(user_request)
             except Exception as error:
@@ -1264,7 +1451,6 @@ class ConversationWorker:
                     stage="queue",
                     error=str(error),
                 )
-
     def _is_latest(self, generation_id: int) -> bool:
         with self._request_lock:
             return generation_id == self._latest_generation
@@ -1294,6 +1480,25 @@ class ConversationWorker:
         )
 
 
+def _memory_inspection_response(facts: Iterable[Any]) -> str:
+    items = [
+        f"{_memory_key_label(str(fact.key))} is {' '.join(str(fact.value).split())}"
+        for fact in facts
+        if str(fact.key).strip() and str(fact.value).strip()
+    ]
+    if not items:
+        return "I don't have any lasting memories about you yet."
+    return "I remember: " + "; ".join(items) + "."
+
+
+def _memory_forget_response(key: str) -> str:
+    return f"I forgot your {_memory_key_label(key)}."
+
+
+def _memory_key_label(key: str) -> str:
+    return " ".join(key.replace("_", " ").split())
+
+
 def _requests_silent_command(text: str) -> bool:
     normalized = " ".join(text.casefold().replace("’", "'").split())
     if "don't stop talking" in normalized or "do not stop talking" in normalized:
@@ -1315,6 +1520,15 @@ def _bounded_planner_timeout(config: dict[str, Any]) -> float:
     except (TypeError, ValueError):
         return 5.0
     return min(max(timeout, 1.0), 60.0)
+
+
+def _bounded_fact_timeout(config: dict[str, Any]) -> float:
+    raw = config.get("memory", {}).get("fact_timeout_seconds", 5.0)
+    try:
+        timeout = float(raw)
+    except (TypeError, ValueError):
+        return 5.0
+    return min(max(timeout, 1.0), 15.0)
 
 
 def _request_key(value: str) -> str:

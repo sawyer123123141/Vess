@@ -2,6 +2,36 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-08 — explicit durable-memory controls implemented
+
+Vess now handles explicit `remember`, `forget`, and `what do you remember`
+requests through a deterministic local memory path before turn planning. An
+explicit remember receipt is spoken only after the fact extractor returns a
+validated candidate and the SQLite transaction commits. Same-key facts update
+in place while preserving their original creation time and recording the new
+source wording and update time. Forgetting deletes only one unambiguous relevant
+fact; missing, broad, and ambiguous requests do not mutate the database.
+
+Memory inspection reads at most five relevant or recently updated facts from
+the database instead of asking the conversational model to invent an answer.
+Explicit memory commands are excluded from automatic background extraction, so
+the command itself cannot be remembered or extracted twice. A superseded
+explicit remember may finish extraction but cannot commit after a newer
+generation arrives. Fact extraction now has a separate bounded five-second
+default timeout, configurable from `memory.fact_timeout_seconds` and clamped to
+1–15 seconds, instead of inheriting the general 60-second request timeout.
+
+Committed background and explicit stores, recalls, forgets, refusals, and
+errors now appear in local debug evidence with affected keys and counts.
+Durable facts retain their original user source text plus creation/update
+timestamps for later reference work. Focused memory, prompt, command, delivery,
+LLM, freshness, and interruption verification passes 111/111. The installed
+runtime test fixture was also updated to accept the already-existing voice
+style resolver argument. Ollama was not listening during this implementation
+session, so live speech review remains pending; no latency or hardware result is
+claimed. The protected config, voice corpus, owner WAVs, and both stashes remain
+unchanged. Formal hardware smoke and full acceptance remain pending.
+
 ## 2026-09-08 — live BF16 rejected; planner and stale-TTS waits bounded
 
 The owner rejected the persistent-BF16 standard-Chatterbox candidate during

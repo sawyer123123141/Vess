@@ -83,11 +83,13 @@ def _build_fact_memory(
     *,
     path: Path = ROOT / "vess.db",
     factory: Any = FactMemory,
+    event_callback: Any | None = None,
 ) -> Any:
     """Bind durable extraction to the one local Ollama client and config."""
     return factory(
         path,
         lambda text, known_keys: client.extract_facts(text, known_keys, config),
+        event_callback=event_callback,
     )
 
 
@@ -325,8 +327,20 @@ def main() -> None:
         command_registry=command_registry,
     )
     client = OllamaClient()
+
+    def record_memory_event(
+        event_type: str,
+        payload: dict[str, object],
+    ) -> None:
+        event_log.append(event_type, payload)
+        state.record_debug(event_type, **payload)
+
     try:
-        durable_memory = _build_fact_memory(config, client)
+        durable_memory = _build_fact_memory(
+            config,
+            client,
+            event_callback=record_memory_event,
+        )
     except Exception as error:
         durable_memory = None
         print(f"durable memory off: {error}")

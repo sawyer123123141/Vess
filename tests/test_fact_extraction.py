@@ -87,6 +87,18 @@ class FactExtractionTests(unittest.TestCase):
         self.assertEqual(payload["options"]["num_ctx"], 4096)
         self.assertEqual(payload["options"]["num_predict"], 80)
 
+    def test_extraction_uses_a_short_memory_specific_timeout(self) -> None:
+        opener = SingleResponseOpener([])
+        client = OllamaClient(opener=opener)
+
+        client.extract_facts(
+            "Remember that my dog is Rex.",
+            (),
+            {"memory": {"fact_timeout_seconds": 4.0}},
+        )
+
+        self.assertEqual(opener.timeouts, [4.0])
+
 
 class ReadResponse:
     def __init__(self, response_text: str) -> None:
@@ -103,9 +115,11 @@ class SingleResponseOpener:
     def __init__(self, facts: list[object]) -> None:
         self._response_text = json.dumps(facts)
         self.payloads: list[dict[str, object]] = []
+        self.timeouts: list[float] = []
 
-    def __call__(self, request, *, timeout: int):
+    def __call__(self, request, *, timeout: float):
         self.payloads.append(json.loads(request.data))
+        self.timeouts.append(timeout)
         return ReadResponse(self._response_text)
 
 

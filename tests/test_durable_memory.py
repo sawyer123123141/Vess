@@ -10,6 +10,34 @@ from brain.memory import FactCandidate, FactMemory
 
 
 class DurableMemoryTests(unittest.TestCase):
+    def test_background_storage_reports_committed_keys_and_failures(self) -> None:
+        events: list[tuple[str, dict[str, object]]] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "memory.sqlite3"
+            memory = FactMemory(
+                path,
+                lambda _text, _known: [FactCandidate("dog_name", "Rex")],
+                event_callback=lambda name, payload: events.append((name, payload)),
+            )
+            memory.remember("My dog's name is Rex")
+            memory.close()
+
+            failing = FactMemory(
+                path,
+                lambda _text, _known: (_ for _ in ()).throw(RuntimeError("extract failed")),
+                event_callback=lambda name, payload: events.append((name, payload)),
+            )
+            failing.remember("This extraction fails")
+            failing.close()
+
+        self.assertIn(
+            ("durable_memory_stored", {"source": "background", "keys": ["dog_name"], "count": 1}),
+            events,
+        )
+        self.assertTrue(
+            any(name == "durable_memory_error" and payload["stage"] == "background" for name, payload in events)
+        )
+
     def test_read_connections_release_database_before_directory_cleanup(self) -> None:
         directory = tempfile.TemporaryDirectory()
         root = Path(directory.name)
@@ -71,6 +99,18 @@ class DurableMemoryTests(unittest.TestCase):
 
         self.assertEqual([(fact.key, fact.value) for fact in facts], [("favorite_snack", "pretzels")])
         self.assertEqual(keys, ("favorite_snack",))
+
+    def test_explicit_sensitive_source_is_rejected_even_if_extractor_mislabels_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            memory = FactMemory(
+                Path(directory) / "memory.sqlite3",
+                lambda _text, _known: [FactCandidate("favorite_phrase", "hunter2")],
+            )
+
+            candidates = memory.extract_explicit("My password is hunter2")
+            memory.close()
+
+        self.assertEqual(candidates, [])
 
     def test_retrieval_is_relevant_bounded_and_quiet_for_unrelated_queries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

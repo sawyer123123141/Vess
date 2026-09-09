@@ -35,3 +35,18 @@ python main.py
 
 Opens a config UI at `http://localhost:8080` with a live face preview. The LED
 panel is optional — the preview is the same render path.
+
+## Memory controls
+
+After waking Vess, you can manage lasting local memories directly:
+
+- `Remember that my favorite color is blue.`
+- `What do you remember about me?`
+- `What do you remember about my dog?`
+- `Forget my favorite color.`
+
+Vess confirms a memory only after it is stored. Forgetting requires one clear
+match, and broad requests such as `forget everything` are not executed. Lasting
+facts, their original user wording, and timestamps remain in the local Vess
+database across restarts. Passwords, credentials, and configured sensitive
+categories are rejected before storage.

@@ -37,6 +37,7 @@ _SENSITIVE_KEY_PARTS = (
     "race",
     "ethnicity",
 )
+_SENSITIVE_SOURCE_PHRASES = tuple(part.replace("_", " ") for part in _SENSITIVE_KEY_PARTS)
 _STOP_WORDS = {
     "a",
     "about",
@@ -81,6 +82,18 @@ class DurableFact:
     updated_at: float
 
 
+@dataclass(frozen=True)
+class MemoryRequest:
+    action: str
+    subject: str
+
+
+@dataclass(frozen=True)
+class ForgetResult:
+    status: str
+    facts: tuple[DurableFact, ...]
+
+
 class FactMemory:
     """Extract and persist explicit user facts without blocking conversation delivery."""
 
@@ -88,9 +101,12 @@ class FactMemory:
         self,
         path: Path,
         extractor: Callable[[str, tuple[str, ...]], list[FactCandidate]],
+        *,
+        event_callback: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self._path = path
         self._extractor = extractor
+        self._event_callback = event_callback
         self._queue: queue.SimpleQueue[str | None] = queue.SimpleQueue()
         self._closed = False
         self._ensure_schema()
@@ -107,6 +123,27 @@ class FactMemory:
         if not clean or self._closed:
             return
         self._queue.put(clean)
+
+    def extract_explicit(self, text: str) -> list[FactCandidate]:
+        """Extract validated candidates for an explicit remember request."""
+        clean = text.strip()
+        if not clean or self._closed or _contains_sensitive_source(clean):
+            return []
+        return _validated_candidates(self._extractor(clean, self.known_keys()))
+
+    def store_candidates(
+        self,
+        source_text: str,
+        candidates: list[FactCandidate],
+    ) -> list[DurableFact]:
+        """Synchronously persist validated candidates and return committed facts."""
+        clean_source = source_text.strip()
+        if not clean_source or self._closed:
+            return []
+        with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
+            facts = _store_candidates(connection, clean_source, candidates)
+            connection.commit()
+        return facts
 
     def known_keys(self) -> tuple[str, ...]:
         """Return stable fact keys for extraction updates and diagnostics."""
@@ -130,37 +167,48 @@ class FactMemory:
             return []
         try:
             with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
-                rows = connection.execute(
-                    "SELECT key, value, source_text, created_at, updated_at FROM facts"
-                ).fetchall()
+                facts = _read_facts(connection)
         except sqlite3.Error:
             return []
+        return _relevant_facts(facts, query, limit=limit)
 
-        facts = [
-            DurableFact(
-                key=str(row[0]),
-                value=str(row[1]),
-                source_text=str(row[2]),
-                created_at=float(row[3]),
-                updated_at=float(row[4]),
-            )
-            for row in rows
-        ]
-        normalized_query = _normalize_text(query)
-        if any(phrase in normalized_query for phrase in _BROAD_MEMORY_PHRASES):
-            return sorted(facts, key=lambda fact: fact.updated_at, reverse=True)[:limit]
-
-        query_tokens = _tokens(query)
-        if not query_tokens:
+    def list_facts(self, *, limit: int = 5) -> list[DurableFact]:
+        """Return the most recently updated durable facts for explicit inspection."""
+        if limit <= 0:
             return []
-        ranked: list[tuple[int, float, DurableFact]] = []
-        for fact in facts:
-            fact_tokens = _tokens(f"{fact.key.replace('_', ' ')} {fact.value}")
-            score = len(query_tokens & fact_tokens)
-            if score > 0:
-                ranked.append((score, fact.updated_at, fact))
-        ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return [fact for _score, _updated, fact in ranked[:limit]]
+        try:
+            with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
+                facts = _read_facts(connection)
+        except sqlite3.Error:
+            return []
+        return sorted(facts, key=lambda fact: fact.updated_at, reverse=True)[:limit]
+
+    def forget_relevant(self, query: str) -> ForgetResult:
+        """Delete one unambiguous matching fact and refuse broad destructive requests."""
+        clean_query = query.strip()
+        if not clean_query or self._closed:
+            return ForgetResult("not_found", ())
+        with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
+            facts = _read_facts(connection)
+            matches = _relevant_facts(facts, clean_query, limit=2)
+            if not matches:
+                return ForgetResult("not_found", ())
+
+            normalized_query = _normalize_text(clean_query)
+            exact = [
+                fact
+                for fact in matches
+                if _normalize_text(fact.key.replace("_", " ")) in normalized_query
+            ]
+            if len(exact) == 1:
+                matches = exact
+            elif len(matches) != 1:
+                return ForgetResult("ambiguous", ())
+
+            forgotten = matches[0]
+            connection.execute("DELETE FROM facts WHERE key = ?", (forgotten.key,))
+            connection.commit()
+        return ForgetResult("forgotten", (forgotten,))
 
     def close(self) -> None:
         """Drain extraction work before shutdown."""
@@ -200,32 +248,34 @@ class FactMemory:
                         ).fetchall()
                     )
                     candidates = self._extractor(text, known)
-                    now = time.time()
-                    stored = 0
-                    for candidate in candidates:
-                        clean = _validated_candidate(candidate)
-                        if clean is None:
-                            continue
-                        connection.execute(
-                            """
-                            INSERT INTO facts (
-                                key, value, source_text, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?)
-                            ON CONFLICT(key) DO UPDATE SET
-                                value = excluded.value,
-                                source_text = excluded.source_text,
-                                updated_at = excluded.updated_at
-                            """,
-                            (clean.key, clean.value, text, now, now),
-                        )
-                        stored += 1
-                        if stored >= 3:
-                            break
+                    stored = _store_candidates(connection, text, candidates)
                     connection.commit()
-                except Exception:
+                    if stored:
+                        self._notify(
+                            "durable_memory_stored",
+                            {
+                                "source": "background",
+                                "keys": [fact.key for fact in stored],
+                                "count": len(stored),
+                            },
+                        )
+                except Exception as error:
                     connection.rollback()
+                    self._notify(
+                        "durable_memory_error",
+                        {"stage": "background", "error": str(error)},
+                    )
         finally:
             connection.close()
+
+    def _notify(self, event_type: str, payload: dict[str, object]) -> None:
+        callback = self._event_callback
+        if callback is None:
+            return
+        try:
+            callback(event_type, payload)
+        except Exception:
+            pass
 
 
 def _validated_candidate(candidate: FactCandidate) -> FactCandidate | None:
@@ -240,10 +290,154 @@ def _validated_candidate(candidate: FactCandidate) -> FactCandidate | None:
     return FactCandidate(key, value)
 
 
+def _validated_candidates(candidates: list[FactCandidate]) -> list[FactCandidate]:
+    unique: dict[str, FactCandidate] = {}
+    for candidate in candidates:
+        clean = _validated_candidate(candidate)
+        if clean is None:
+            continue
+        unique[clean.key] = clean
+        if len(unique) >= 3:
+            break
+    return list(unique.values())
+
+
+def _store_candidates(
+    connection: sqlite3.Connection,
+    source_text: str,
+    candidates: list[FactCandidate],
+) -> list[DurableFact]:
+    if _contains_sensitive_source(source_text):
+        return []
+    clean_candidates = _validated_candidates(candidates)
+    if not clean_candidates:
+        return []
+    existing = {
+        str(row[0]): float(row[1])
+        for row in connection.execute(
+            "SELECT key, created_at FROM facts WHERE key IN ({})".format(
+                ",".join("?" for _candidate in clean_candidates)
+            ),
+            tuple(candidate.key for candidate in clean_candidates),
+        ).fetchall()
+    }
+    now = time.time()
+    stored: list[DurableFact] = []
+    for candidate in clean_candidates:
+        created_at = existing.get(candidate.key, now)
+        connection.execute(
+            """
+            INSERT INTO facts (
+                key, value, source_text, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                value = excluded.value,
+                source_text = excluded.source_text,
+                updated_at = excluded.updated_at
+            """,
+            (candidate.key, candidate.value, source_text, now, now),
+        )
+        stored.append(
+            DurableFact(
+                candidate.key,
+                candidate.value,
+                source_text,
+                created_at,
+                now,
+            )
+        )
+    return stored
+
+
+def _read_facts(connection: sqlite3.Connection) -> list[DurableFact]:
+    rows = connection.execute(
+        "SELECT key, value, source_text, created_at, updated_at FROM facts"
+    ).fetchall()
+    return [
+        DurableFact(
+            key=str(row[0]),
+            value=str(row[1]),
+            source_text=str(row[2]),
+            created_at=float(row[3]),
+            updated_at=float(row[4]),
+        )
+        for row in rows
+    ]
+
+
+def _relevant_facts(
+    facts: list[DurableFact],
+    query: str,
+    *,
+    limit: int,
+) -> list[DurableFact]:
+    normalized_query = _normalize_text(query)
+    if any(phrase in normalized_query for phrase in _BROAD_MEMORY_PHRASES):
+        return sorted(facts, key=lambda fact: fact.updated_at, reverse=True)[:limit]
+
+    query_tokens = _tokens(query)
+    if not query_tokens:
+        return []
+    ranked: list[tuple[int, float, DurableFact]] = []
+    for fact in facts:
+        fact_tokens = _tokens(f"{fact.key.replace('_', ' ')} {fact.value}")
+        score = len(query_tokens & fact_tokens)
+        if score > 0:
+            ranked.append((score, fact.updated_at, fact))
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [fact for _score, _updated, fact in ranked[:limit]]
+
+
+def match_memory_request(text: str) -> MemoryRequest | None:
+    """Match explicit user-controlled memory actions without an LLM decision."""
+    clean = text.strip()
+    if not clean:
+        return None
+    working = clean
+    if working.lower().startswith("please "):
+        working = working[7:].lstrip()
+    lowered = working.lower()
+
+    for prefix in ("remember that ", "remember this: ", "remember "):
+        if lowered.startswith(prefix):
+            subject = working[len(prefix) :].strip()
+            if not subject or subject.lower().startswith("when "):
+                return None
+            return MemoryRequest("remember", subject)
+
+    for prefix in ("forget about ", "forget that ", "forget "):
+        if lowered.startswith(prefix):
+            subject = working[len(prefix) :].strip()
+            if not subject or _normalize_text(subject) in {"it", "everything", "all"}:
+                return None
+            return MemoryRequest("forget", subject)
+
+    normalized = _normalize_text(working)
+    if normalized in {
+        "what do you remember",
+        "what do you remember about me",
+        "what do you know about me",
+        "tell me what you remember",
+        "tell me what you remember about me",
+    }:
+        return MemoryRequest("inspect", "")
+    for prefix in ("what do you remember about ", "what do you know about "):
+        if normalized.startswith(prefix):
+            subject = normalized[len(prefix) :].strip()
+            if subject and subject != "me":
+                return MemoryRequest("inspect", subject)
+    return None
+
+
 def _normalize_text(value: str) -> str:
     return " ".join(
         "".join(character.lower() if character.isalnum() else " " for character in value).split()
     )
+
+
+def _contains_sensitive_source(value: str) -> bool:
+    normalized = f" {_normalize_text(value)} "
+    return any(f" {phrase} " in normalized for phrase in _SENSITIVE_SOURCE_PHRASES)
 
 
 def _tokens(value: str) -> set[str]:
