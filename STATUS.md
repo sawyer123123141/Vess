@@ -54,8 +54,17 @@ extraction rather than a database failure. Common explicit forms such as “my
 favorite color is blue” and “my dog's name is Rex” now parse locally into
 stable keys and bypass Ollama. Other clearly durable first-person statements
 fall back to a stable local note when model extraction fails, while sensitive
-source text, tasks, requests, and temporary feelings remain rejected. No live
-acceptance has been claimed for this follow-up yet.
+source text, tasks, requests, and temporary feelings remain rejected.
+
+The owner's clean live retry accepted the deterministic path. Vess confirmed
+the explicit favorite-color memory, the following question recorded
+`durable_memory_recalled` for `favorite_color`, and Vess answered blue. The
+local remember receipt synthesized in 1.048s. Recall was correct but slow: an
+unnecessary turn-planner call exhausted its 5.006s bound before neutral
+fallback, the first response clause was ready after 7.602s, TTS took 2.341s,
+and playback began 10.756s after speech ended. These are single-turn live
+measurements. The next latency improvement should bypass turn planning for
+direct memory questions; no such optimization is included or claimed here.
 
 ## 2026-09-08 — live BF16 rejected; planner and stale-TTS waits bounded
 
