@@ -43,6 +43,7 @@ After waking Vess, you can manage lasting local memories directly:
 - `Remember that my favorite color is blue.`
 - `What do you remember about me?`
 - `What do you remember about my dog?`
+- `What's my favorite color?`
 - `Forget my favorite color.`
 
 Vess confirms a memory only after it is stored. Forgetting requires one clear

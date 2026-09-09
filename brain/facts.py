@@ -66,6 +66,33 @@ _BROAD_MEMORY_PHRASES = (
     "what do you know about me",
     "what do you know about myself",
 )
+_DIRECT_MEMORY_TOPIC_WORDS = {
+    "address",
+    "age",
+    "birthday",
+    "birthdate",
+    "cat",
+    "city",
+    "color",
+    "colour",
+    "dog",
+    "drink",
+    "favorite",
+    "food",
+    "job",
+    "location",
+    "name",
+    "nickname",
+    "pet",
+    "preference",
+    "project",
+    "pronouns",
+    "school",
+    "shirt",
+    "size",
+    "state",
+    "work",
+}
 
 
 @dataclass(frozen=True)
@@ -200,6 +227,14 @@ class FactMemory:
         except sqlite3.Error:
             return []
         return sorted(facts, key=lambda fact: fact.updated_at, reverse=True)[:limit]
+
+    def direct_recall(self, query: str, *, limit: int = 5) -> list[DurableFact]:
+        """Read direct-answer facts while preserving database failure evidence."""
+        if limit <= 0:
+            return []
+        with closing(sqlite3.connect(self._path, timeout=1.0)) as connection:
+            facts = _read_facts(connection)
+        return _relevant_facts(facts, query, limit=limit)
 
     def forget_relevant(self, query: str) -> ForgetResult:
         """Delete one unambiguous matching fact and refuse broad destructive requests."""
@@ -444,6 +479,17 @@ def match_memory_request(text: str) -> MemoryRequest | None:
             subject = normalized[len(prefix) :].strip()
             if subject and subject != "me":
                 return MemoryRequest("inspect", subject)
+    return None
+
+
+def match_direct_memory_query(text: str) -> str | None:
+    """Return the requested personal-fact topic for a direct recall question."""
+    normalized = _normalize_text(text)
+    for prefix in ("what is my ", "what s my "):
+        if normalized.startswith(prefix):
+            subject = normalized[len(prefix) :].strip()
+            if subject and _tokens(subject) & _DIRECT_MEMORY_TOPIC_WORDS:
+                return subject
     return None
 
 

@@ -13,7 +13,7 @@ from urllib import request as url_request
 
 from brain.commands import CommandCall
 from brain.delivery import DeliveryLedger
-from brain.facts import match_memory_request
+from brain.facts import match_direct_memory_query, match_memory_request
 from brain.memory import FactCandidate, append_conversation_turn, recent_conversation_turns
 from performance import PerformanceCue, cue_for_label
 
@@ -58,6 +58,7 @@ _MEMORY_UNAVAILABLE = "My lasting memory isn't available right now."
 _MEMORY_NOT_STORED = "I couldn't find a safe, lasting fact to remember."
 _MEMORY_NOT_FOUND = "I couldn't find a matching memory to forget."
 _MEMORY_AMBIGUOUS = "I found more than one related memory. Be more specific about what to forget."
+_MEMORY_RECALL_AMBIGUOUS = "I have more than one related memory. Ask about a specific one."
 _SILENT_COMMAND_PHRASES = (
     "stop talking",
     "do not say anything",
@@ -708,6 +709,13 @@ class ConversationWorker:
             ):
                 return
 
+            if self._try_direct_memory_answer(
+                generation_id,
+                user_request,
+                llm_started_at,
+            ):
+                return
+
             if self._try_explicit_command(
                 generation_id,
                 user_request,
@@ -1125,6 +1133,86 @@ class ConversationWorker:
             **payload,
         )
 
+    def _try_direct_memory_answer(
+        self,
+        generation_id: int,
+        user_request: str,
+        llm_started_at: float,
+    ) -> bool:
+        subject = match_direct_memory_query(user_request)
+        if subject is None:
+            return False
+        self._state.record_debug(
+            "direct_memory_query_matched",
+            generation_id=generation_id,
+            subject=subject,
+        )
+        memory = self._durable_memory
+        if memory is None:
+            self._record_memory_event(
+                "durable_memory_error",
+                generation_id,
+                {"stage": "direct_recall", "error": "memory unavailable"},
+            )
+            response = _MEMORY_UNAVAILABLE
+        else:
+            try:
+                lookup = getattr(memory, "direct_recall", None)
+                facts = (
+                    lookup(subject, limit=5)
+                    if callable(lookup)
+                    else memory.relevant_facts(subject, limit=5)
+                )
+            except Exception as error:
+                self._record_memory_event(
+                    "durable_memory_error",
+                    generation_id,
+                    {"stage": "direct_recall", "error": str(error)},
+                )
+                response = _MEMORY_UNAVAILABLE
+            else:
+                status, fact = _select_direct_fact(subject, facts)
+                if status == "found" and fact is not None:
+                    payload = {
+                        "action": "direct_answer",
+                        "keys": [fact.key],
+                        "count": 1,
+                    }
+                    self._record_memory_event(
+                        "durable_memory_recalled",
+                        generation_id,
+                        payload,
+                    )
+                    self._state.record_debug(
+                        "direct_memory_answered",
+                        generation_id=generation_id,
+                        key=fact.key,
+                    )
+                    response = _direct_memory_response(subject, fact)
+                elif status == "ambiguous":
+                    self._record_memory_event(
+                        "durable_memory_recalled",
+                        generation_id,
+                        {"action": "direct_answer", "keys": [], "count": 0},
+                    )
+                    response = _MEMORY_RECALL_AMBIGUOUS
+                else:
+                    self._record_memory_event(
+                        "durable_memory_recalled",
+                        generation_id,
+                        {"action": "direct_answer", "keys": [], "count": 0},
+                    )
+                    response = f"I don't remember your {_memory_topic_label(subject)}."
+
+        if not self._is_latest(generation_id):
+            self._state.record_debug(
+                "stale_response_cancelled",
+                generation_id=generation_id,
+            )
+            return True
+        self._deliver_local_response(generation_id, response, llm_started_at)
+        return True
+
     def _try_contextual_command(
         self,
         generation_id: int,
@@ -1457,6 +1545,7 @@ class ConversationWorker:
             self._durable_memory is not None
             and user_request.strip()
             and match_memory_request(user_request) is None
+            and match_direct_memory_query(user_request) is None
         ):
             try:
                 self._durable_memory.remember(user_request)
@@ -1512,6 +1601,52 @@ def _memory_forget_response(key: str) -> str:
 
 def _memory_key_label(key: str) -> str:
     return " ".join(key.replace("_", " ").split())
+
+
+def _select_direct_fact(
+    subject: str,
+    facts: Iterable[Any],
+) -> tuple[str, Any | None]:
+    candidates = list(facts)
+    if not candidates:
+        return "not_found", None
+    subject_words = _memory_topic_words(subject)
+    exact = [
+        fact
+        for fact in candidates
+        if _memory_topic_words(str(fact.key).replace("_", " ")) == subject_words
+    ]
+    if len(exact) == 1:
+        return "found", exact[0]
+    if len(candidates) == 1:
+        return "found", candidates[0]
+    scores = [
+        len(subject_words & _memory_topic_words(str(fact.key).replace("_", " ")))
+        for fact in candidates
+    ]
+    if scores[0] > scores[1]:
+        return "found", candidates[0]
+    return "ambiguous", None
+
+
+def _direct_memory_response(subject: str, fact: Any) -> str:
+    value = " ".join(str(fact.value).split())
+    if str(fact.key).startswith("note_"):
+        return f"I remember that {value}."
+    return f"Your {_memory_topic_label(subject)} is {value}."
+
+
+def _memory_topic_words(value: str) -> set[str]:
+    return {
+        word
+        for word in _request_key(value).split()
+        if word not in {"a", "an", "my", "s", "the"}
+    }
+
+
+def _memory_topic_label(value: str) -> str:
+    words = _request_key(value).split()
+    return " ".join(words).replace(" s ", "'s ")
 
 
 def _turn_contains_fact(turn: Any, fact: Any) -> bool:

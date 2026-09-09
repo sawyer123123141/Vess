@@ -2,6 +2,29 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-09 — direct memory answers bypass turn planning
+
+Direct personal-fact questions such as “what's my favorite color?” now query
+durable memory before the mood/tool planner and conversational model. An exact
+fact-key topic wins over broader related memories; a clear best match answers
+locally, ties ask for a more specific topic, and a missing fact receives an
+honest local response. Database failures remain distinguishable from missing
+facts and report memory unavailable. Direct questions are excluded from
+background fact extraction because they state no new user fact.
+
+The fast path is deliberately narrow so questions such as “what's my next
+step?” remain ordinary conversation. Focused memory, prompt, command, delivery,
+LLM, freshness, and interruption verification passes 119/119. Live latency
+review is pending; no speed result is claimed yet.
+
+Origin was refreshed before implementation. `origin/main` has no commits absent
+from local `main`, which is 71 commits ahead at this checkpoint. GitHub still
+has the older stacked PRs #2–#5. Two remote histories are not graph-merged into
+local main: `origin/fix/latest-intent-voice` has one patch-equivalent commit,
+while `origin/fix/audio-detection` has 22 unique historical commits and overlaps
+`brain/llm.py`, audio, voice, config, and tests. Nothing from those branches was
+merged, rebased, pushed, or modified in this change.
+
 ## 2026-09-08 — explicit durable-memory controls implemented
 
 Vess now handles explicit `remember`, `forget`, and `what do you remember`

@@ -12,6 +12,7 @@ from brain.facts import (
     FactCandidate,
     FactMemory,
     ForgetResult,
+    match_direct_memory_query,
     match_memory_request,
 )
 from brain.llm import ConversationWorker, TurnPlan
@@ -29,6 +30,18 @@ class MemoryRequestParsingTests(unittest.TestCase):
         self.assertEqual((forget.action, forget.subject), ("forget", "my favorite color."))
         self.assertEqual((inspect.action, inspect.subject), ("inspect", ""))
         self.assertIsNone(match_memory_request("Do you remember when we discussed rainbows?"))
+
+    def test_matches_direct_personal_fact_questions(self) -> None:
+        self.assertEqual(
+            match_direct_memory_query("What's my favorite color?"),
+            "favorite color",
+        )
+        self.assertEqual(
+            match_direct_memory_query("What is my dog's name?"),
+            "dog s name",
+        )
+        self.assertIsNone(match_direct_memory_query("Why is the sky blue?"))
+        self.assertIsNone(match_direct_memory_query("What's my next step?"))
 
 
 class ExplicitFactMemoryTests(unittest.TestCase):
@@ -180,6 +193,62 @@ class MemoryConversationControlTests(unittest.TestCase):
         forgotten = next(payload for name, payload in log.events if name == "durable_memory_forgotten")
         self.assertEqual(forgotten["short_term_turns_removed"], 1)
 
+    def test_direct_memory_question_bypasses_planner_and_chat(self) -> None:
+        memory = RecordingMemory()
+        memory.facts = [
+            DurableFact("favorite_color", "blue", "source", 1.0, 2.0),
+            DurableFact("favorite_food", "pizza", "source", 1.0, 1.0),
+        ]
+        state, log, client, voice, worker = _worker(memory)
+
+        worker.start()
+        worker.submit("What's my favorite color?")
+        worker.close()
+
+        self.assertEqual([text for _, text in voice.clauses], ["Your favorite color is blue."])
+        self.assertEqual(client.plan_requests, 0)
+        self.assertEqual(client.stream_requests, 0)
+        self.assertEqual(memory.background, [])
+        recalled = next(payload for name, payload in log.events if name == "durable_memory_recalled")
+        self.assertEqual(recalled["action"], "direct_answer")
+        self.assertEqual(recalled["keys"], ["favorite_color"])
+        self.assertIn("direct_memory_answered", _debug_names(state))
+
+    def test_missing_direct_memory_question_answers_honestly_without_chat(self) -> None:
+        memory = RecordingMemory()
+        _state, _log, client, voice, worker = _worker(memory)
+
+        worker.start()
+        worker.submit("What's my favorite color?")
+        worker.close()
+
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            ["I don't remember your favorite color."],
+        )
+        self.assertEqual(client.plan_requests, 0)
+        self.assertEqual(client.stream_requests, 0)
+
+    def test_direct_memory_read_failure_is_not_reported_as_missing(self) -> None:
+        memory = FailingDirectMemory()
+        state, _log, client, voice, worker = _worker(memory)
+
+        worker.start()
+        worker.submit("What's my favorite color?")
+        worker.close()
+
+        self.assertEqual(
+            [text for _, text in voice.clauses],
+            ["My lasting memory isn't available right now."],
+        )
+        self.assertEqual(client.plan_requests, 0)
+        error = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "durable_memory_error"
+        )
+        self.assertEqual(error["stage"], "direct_recall")
+
 
 def _debug_names(state: State) -> list[str]:
     return [event["event"] for event in state.debug_snapshot()["events"]]
@@ -212,6 +281,7 @@ class RecordingMemory:
         self.extracted: list[str] = []
         self.stored_sources: list[str] = []
         self.background: list[str] = []
+        self.queries: list[tuple[str, int]] = []
 
     def extract_explicit(self, text: str) -> list[FactCandidate]:
         self.extracted.append(text)
@@ -225,6 +295,23 @@ class RecordingMemory:
 
     def list_facts(self, *, limit: int = 5) -> list[DurableFact]:
         return sorted(self.facts, key=lambda fact: fact.updated_at, reverse=True)[:limit]
+
+    def relevant_facts(self, query: str, *, limit: int = 5) -> list[DurableFact]:
+        self.queries.append((query, limit))
+        query_words = set(query.replace("_", " ").lower().split())
+        ranked = sorted(
+            self.facts,
+            key=lambda fact: (
+                len(query_words & set(fact.key.replace("_", " ").split())),
+                fact.updated_at,
+            ),
+            reverse=True,
+        )
+        return [
+            fact
+            for fact in ranked
+            if query_words & set(fact.key.replace("_", " ").split())
+        ][:limit]
 
     def forget_relevant(self, query: str) -> ForgetResult:
         matches = [fact for fact in self.facts if "favorite_color" == fact.key]
@@ -247,6 +334,11 @@ class BlockingMemory(RecordingMemory):
         self.extract_started.set()
         self.release_extract.wait(timeout=1.0)
         return super().extract_explicit(text)
+
+
+class FailingDirectMemory(RecordingMemory):
+    def direct_recall(self, query: str, *, limit: int = 5) -> list[DurableFact]:
+        raise RuntimeError("database unavailable")
 
 
 class RecordingClient:
