@@ -15,6 +15,7 @@ from brain.facts import (
     match_memory_request,
 )
 from brain.llm import ConversationWorker, TurnPlan
+from brain.memory import append_conversation_turn
 from state import State
 
 
@@ -138,6 +139,46 @@ class MemoryConversationControlTests(unittest.TestCase):
         self.assertEqual([text for _, text in voice.clauses], ["I forgot your favorite color."])
         self.assertEqual(client.plan_requests, 0)
         self.assertIn("durable_memory_forgotten", _debug_names(state))
+
+    def test_forget_removes_matching_short_term_turn_before_later_prompts(self) -> None:
+        memory = RecordingMemory()
+        memory.facts = [
+            DurableFact(
+                "favorite_color",
+                "blue",
+                "my favorite color is blue.",
+                1.0,
+                2.0,
+            )
+        ]
+        state, log, _client, _voice, worker = _worker(memory)
+        append_conversation_turn(
+            state,
+            "Remember that my favorite color is blue.",
+            "I'll remember that.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "How is the weather?",
+            "Quiet here.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+
+        worker.start()
+        worker.submit("Forget my favorite color.")
+        worker.close()
+
+        with state.locked():
+            transcript = " ".join(
+                f"{turn.user} {turn.assistant}" for turn in state.conversation_turns
+            ).lower()
+        self.assertNotIn("blue", transcript)
+        self.assertIn("how is the weather", transcript)
+        forgotten = next(payload for name, payload in log.events if name == "durable_memory_forgotten")
+        self.assertEqual(forgotten["short_term_turns_removed"], 1)
 
 
 def _debug_names(state: State) -> list[str]:

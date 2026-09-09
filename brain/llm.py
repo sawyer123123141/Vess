@@ -1055,10 +1055,12 @@ class ConversationWorker:
                     return True
                 assert result is not None
                 if result.status == "forgotten":
+                    removed_turns = self._forget_from_short_term(result.facts)
                     payload = {
                         "action": "forget",
                         "keys": [fact.key for fact in result.facts],
                         "count": len(result.facts),
+                        "short_term_turns_removed": removed_turns,
                     }
                     self._record_memory_event(
                         "durable_memory_forgotten",
@@ -1096,6 +1098,19 @@ class ConversationWorker:
             return True
         self._deliver_local_response(generation_id, response, llm_started_at)
         return True
+
+    def _forget_from_short_term(self, facts: Iterable[Any]) -> int:
+        forgotten = tuple(facts)
+        with self._state.locked():
+            before = len(self._state.conversation_turns)
+            self._state.conversation_turns[:] = [
+                turn
+                for turn in self._state.conversation_turns
+                if not any(_turn_contains_fact(turn, fact) for fact in forgotten)
+            ]
+            remaining = len(self._state.conversation_turns)
+        self._state.update_debug(short_term_turns=remaining)
+        return before - remaining
 
     def _record_memory_event(
         self,
@@ -1497,6 +1512,20 @@ def _memory_forget_response(key: str) -> str:
 
 def _memory_key_label(key: str) -> str:
     return " ".join(key.replace("_", " ").split())
+
+
+def _turn_contains_fact(turn: Any, fact: Any) -> bool:
+    turn_text = f"{turn.user} {turn.assistant}"
+    transcript = f" {_request_key(turn_text)} "
+    source = _request_key(str(fact.source_text))
+    value = _request_key(str(fact.value))
+    if source != "<acknowledgement>" and f" {source} " in transcript:
+        return True
+    return (
+        len(value) >= 2
+        and value != "<acknowledgement>"
+        and f" {value} " in transcript
+    )
 
 
 def _requests_silent_command(text: str) -> bool:

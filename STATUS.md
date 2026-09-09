@@ -25,12 +25,25 @@ Committed background and explicit stores, recalls, forgets, refusals, and
 errors now appear in local debug evidence with affected keys and counts.
 Durable facts retain their original user source text plus creation/update
 timestamps for later reference work. Focused memory, prompt, command, delivery,
-LLM, freshness, and interruption verification passes 111/111. The installed
+LLM, freshness, and interruption verification passes 112/112. The installed
 runtime test fixture was also updated to accept the already-existing voice
 style resolver argument. Ollama was not listening during this implementation
 session, so live speech review remains pending; no latency or hardware result is
 claimed. The protected config, voice corpus, owner WAVs, and both stashes remain
 unchanged. Formal hardware smoke and full acceptance remain pending.
+
+The first live memory review exposed one correctness gap after this commit:
+Vess deleted the durable favorite-color fact and honestly said it had forgotten
+it, but an immediate follow-up reconstructed “blue” from the still-visible
+short-term conversation. Forget now removes recent in-memory turns containing
+the forgotten fact's stored source wording or value before completing the
+command. The append-only operator event log remains evidence and is never used
+as conversational recall. A focused regression reproduces the exact
+forget-then-query leak and passes with the short-term turn removed. The same
+live sample measured 779ms speech-to-transcript, 968ms planning, 3.862s first
+TTS synthesis, and 6.904s speech-end-to-playback after the owner closed other
+apps. Those values describe only that single turn and do not establish a
+general performance improvement.
 
 ## 2026-09-08 — live BF16 rejected; planner and stale-TTS waits bounded
 
