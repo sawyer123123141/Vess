@@ -51,3 +51,16 @@ match, and broad requests such as `forget everything` are not executed. Lasting
 facts, their original user wording, and timestamps remain in the local Vess
 database across restarts. Passwords, credentials, and configured sensitive
 categories are rejected before storage.
+
+## Read-only knowledge lookup
+
+Vess can perform a small first network tool through the same closed registry:
+
+- `Search Wikipedia for Ada Lovelace.`
+- `Look up quantum computing on Wikipedia.`
+
+The query goes only to Wikipedia's fixed HTTPS search endpoint. Vess speaks the
+result's short description and records its title and source URL in local event
+evidence. Requests are capped at 200 characters, responses at 256KB, and the
+network wait at four seconds. A newer utterance supersedes the result. This is
+a Wikipedia lookup rather than general web browsing.

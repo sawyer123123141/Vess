@@ -72,6 +72,7 @@ vess/
     memory.py         sqlite: facts + event log
     triggers.py       decides IF it speaks unprompted
     commands.py       the closed command registry
+    web_search.py     bounded read-only knowledge provider clients
 
   output/
     voice.py          kokoro, played per clause
@@ -330,6 +331,7 @@ COMMANDS = {
     "sleep":          {},
     "wake":           {},
     "elaborate":      {},   # re-ask last question with the length cap lifted
+    "lookup_wikipedia": {"args": {"query": "str, max 200 chars"}},
 }
 ```
 
@@ -337,6 +339,11 @@ App names map to paths a human wrote in `config.json`. Adding a capability is
 a human editing that file — that friction is the safety model.
 
 Same registry drives the web UI and voice commands. One definition.
+
+Read-only network tools execute outside the atomic state-mutation lock so a
+new utterance can supersede them. Their endpoint, timeout, response-size cap,
+and source evidence remain human-declared; the model may supply only validated
+arguments.
 
 ---
 

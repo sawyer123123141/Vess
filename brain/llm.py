@@ -1270,14 +1270,31 @@ class ConversationWorker:
         registry = self._command_registry
         if registry is None:
             return False
+        mode_resolver = getattr(registry, "execution_mode", None)
+        mode = mode_resolver(call) if callable(mode_resolver) else "atomic"
         try:
-            with self._request_lock:
-                if generation_id != self._latest_generation:
-                    stale = True
-                    result = None
-                else:
-                    stale = False
-                    result = registry.execute(call)
+            if mode == "interruptible":
+                started_payload = {
+                    "name": call.name,
+                    "arguments": dict(call.arguments),
+                }
+                self._event_log.append("command_started", started_payload)
+                self._state.record_debug(
+                    "command_started",
+                    generation_id=generation_id,
+                    **started_payload,
+                )
+                result = registry.execute(call)
+                with self._request_lock:
+                    stale = generation_id != self._latest_generation
+            else:
+                with self._request_lock:
+                    if generation_id != self._latest_generation:
+                        stale = True
+                        result = None
+                    else:
+                        stale = False
+                        result = registry.execute(call)
         except Exception as error:
             payload = {"name": call.name, "error": str(error)}
             self._event_log.append("command_error", payload)
@@ -1292,16 +1309,30 @@ class ConversationWorker:
             return True
 
         if stale:
+            discarded_payload = (
+                dict(result.event_payload)
+                if result is not None
+                else {"name": call.name, "arguments": dict(call.arguments)}
+            )
+            discarded_payload["reason"] = "superseded"
+            if mode == "interruptible":
+                self._event_log.append("command_result_discarded", discarded_payload)
             self._state.record_debug(
-                "stale_response_cancelled",
+                (
+                    "command_result_discarded"
+                    if mode == "interruptible"
+                    else "stale_response_cancelled"
+                ),
                 generation_id=generation_id,
+                **discarded_payload,
             )
             return True
 
         assert result is not None
-        self._event_log.append("command_executed", result.event_payload)
+        result_event = "command_executed" if result.succeeded else "command_failed"
+        self._event_log.append(result_event, result.event_payload)
         self._state.record_debug(
-            "command_executed",
+            result_event,
             generation_id=generation_id,
             **result.event_payload,
         )

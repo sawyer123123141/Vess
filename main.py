@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from brain.commands import CommandRegistry
+from brain.web_search import WikipediaSearchClient
 from brain.llm import OllamaClient
 from brain.memory import EventLog, FactMemory
 from brain.proactive import ProactiveConversationWorker
@@ -318,7 +319,11 @@ def main() -> None:
     event_log = EventLog(ROOT / "vess.db")
     event_log.append("session_started", {})
     state = State()
-    command_registry = CommandRegistry(config, state)
+    command_registry = CommandRegistry(
+        config,
+        state,
+        search_client=WikipediaSearchClient(),
+    )
     animator = FaceAnimator(moods, performances)
     display, web_server = _build_display(
         config,

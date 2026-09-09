@@ -2,6 +2,29 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-09 — first bounded conversational knowledge tool
+
+The closed command registry now includes a read-only `lookup_wikipedia` tool.
+Explicit requests such as “search Wikipedia for Ada Lovelace” bypass turn
+planning, while the existing planner may select the same validated tool during
+conversation. The provider uses Wikipedia's fixed HTTPS REST search endpoint,
+requires no new dependency or account, accepts at most 200 query characters,
+reads at most 256KB, and times out within four seconds. Spoken output uses the
+returned short description and identifies Wikipedia; persistent event evidence
+keeps the exact query, result title, source URL, outcome, and duration.
+
+Network execution runs on the existing conversation worker without holding the
+generation/commit lock. A newer utterance can therefore supersede a lookup
+immediately; the worker advances to that queued intent after the active request
+returns or reaches its four-second timeout, and the stale result is recorded
+with its evidence but never spoken. Appearance commands retain their atomic
+state commit. Focused provider, validation, planner, command, interruption,
+memory, voice-freshness, and LLM verification passes 128/128. A direct read-only
+provider probe returned the real Ada Lovelace source successfully. Live voice
+timing and behavior remain pending, so no end-to-end performance claim is made.
+This is a constrained Wikipedia lookup, not general web browsing or arbitrary
+URL fetching.
+
 ## 2026-09-09 — direct memory answers bypass turn planning
 
 Direct personal-fact questions such as “what's my favorite color?” now query

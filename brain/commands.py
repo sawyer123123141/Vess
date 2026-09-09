@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+import re
+import time
 from typing import Any
+
+from brain.web_search import WikipediaResult
 
 
 _CONTROL_VERBS = {"change", "get", "make", "reset", "set", "turn"}
@@ -43,12 +47,19 @@ class CommandCall:
 class CommandResult:
     spoken_response: str
     event_payload: dict[str, object]
+    succeeded: bool = True
 
 
 class CommandRegistry:
     """Expose only human-declared actions and reject everything else."""
 
-    def __init__(self, config: dict[str, Any], state: Any) -> None:
+    def __init__(
+        self,
+        config: dict[str, Any],
+        state: Any,
+        *,
+        search_client: Any | None = None,
+    ) -> None:
         colors = config.get("commands", {}).get("colors", {})
         if not isinstance(colors, dict) or not colors:
             raise ValueError("commands.colors must be a non-empty object")
@@ -71,10 +82,11 @@ class CommandRegistry:
 
         self._colors = palette
         self._state = state
+        self._search_client = search_client
 
     def catalog(self) -> dict[str, object]:
         """Return the JSON-safe commands the model is actually allowed to select."""
-        return {
+        catalog = {
             "set_color": {
                 "arguments": {
                     "name": {
@@ -109,9 +121,23 @@ class CommandRegistry:
                 }
             },
         }
+        if self._search_client is not None:
+            catalog["lookup_wikipedia"] = {
+                "arguments": {
+                    "query": {
+                        "type": "string",
+                        "max_length": 200,
+                    }
+                }
+            }
+        return catalog
 
     def match_explicit(self, text: str) -> CommandCall | None:
         """Resolve an unambiguous appearance instruction without an LLM call."""
+        query = _explicit_wikipedia_query(text)
+        if self._search_client is not None and query is not None:
+            return CommandCall("lookup_wikipedia", {"query": query})
+
         tokens = _tokens(text)
         verb_index = _command_verb_index(tokens)
         if verb_index is None:
@@ -265,7 +291,19 @@ class CommandRegistry:
             size = arguments.get("size")
             if isinstance(size, str) and size in _PUPIL_SCALES:
                 return CommandCall("set_pupil_size", {"size": size})
+        elif (
+            name == "lookup_wikipedia"
+            and self._search_client is not None
+            and set(arguments) == {"query"}
+        ):
+            query = _canonical_query(arguments.get("query"))
+            if query is not None:
+                return CommandCall("lookup_wikipedia", {"query": query})
         return None
+
+    def execution_mode(self, call: CommandCall) -> str:
+        """Keep read-only network waits outside the atomic state-commit lock."""
+        return "interruptible" if call.name == "lookup_wikipedia" else "atomic"
 
     def execute(self, call: CommandCall) -> CommandResult:
         """Execute one already-declared command, revalidating the public input."""
@@ -276,6 +314,8 @@ class CommandRegistry:
             raise ValueError("command call is not allowed by the registry")
 
         arguments = dict(validated.arguments)
+        if validated.name == "lookup_wikipedia":
+            return self._lookup_wikipedia(str(arguments["query"]))
         if validated.name == "set_color":
             color_name = str(arguments["name"])
             with self._state.locked():
@@ -322,6 +362,76 @@ class CommandRegistry:
         return CommandResult(
             spoken_response=spoken_response,
             event_payload={"name": validated.name, "arguments": arguments},
+        )
+
+    def _lookup_wikipedia(self, query: str) -> CommandResult:
+        started_at = time.perf_counter()
+        try:
+            result = self._search_client.lookup(query)
+        except Exception as error:
+            return CommandResult(
+                spoken_response="I couldn't reach Wikipedia right now.",
+                event_payload={
+                    "name": "lookup_wikipedia",
+                    "arguments": {"query": query},
+                    "status": "error",
+                    "error": type(error).__name__,
+                    "duration_ms": round(
+                        (time.perf_counter() - started_at) * 1000.0,
+                        1,
+                    ),
+                },
+                succeeded=False,
+            )
+        if result is None:
+            return CommandResult(
+                spoken_response="I couldn't find a Wikipedia result for that.",
+                event_payload={
+                    "name": "lookup_wikipedia",
+                    "arguments": {"query": query},
+                    "status": "no_result",
+                    "duration_ms": round(
+                        (time.perf_counter() - started_at) * 1000.0,
+                        1,
+                    ),
+                },
+                succeeded=False,
+            )
+
+        if not isinstance(result, WikipediaResult):
+            return CommandResult(
+                spoken_response="I couldn't use that Wikipedia result safely.",
+                event_payload={
+                    "name": "lookup_wikipedia",
+                    "arguments": {"query": query},
+                    "status": "invalid_result",
+                    "duration_ms": round(
+                        (time.perf_counter() - started_at) * 1000.0,
+                        1,
+                    ),
+                },
+                succeeded=False,
+            )
+        if result.excerpt:
+            spoken = (
+                f"Wikipedia describes {result.title} as "
+                f"{result.excerpt.rstrip(' .')}."
+            )
+        else:
+            spoken = f"Wikipedia's closest result is {result.title}."
+        return CommandResult(
+            spoken_response=spoken,
+            event_payload={
+                "name": "lookup_wikipedia",
+                "arguments": {"query": query},
+                "status": "success",
+                "duration_ms": round(
+                    (time.perf_counter() - started_at) * 1000.0,
+                    1,
+                ),
+                "source_title": result.title,
+                "source_url": result.url,
+            },
         )
 
 
@@ -377,3 +487,32 @@ def _canonical_hex(value: object) -> str | None:
     if any(character.lower() not in "0123456789abcdef" for character in digits):
         return None
     return f"#{digits.upper()}"
+
+
+def _canonical_query(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    query = " ".join(value.split()).strip(" .?!")
+    if (
+        not query
+        or len(query) > 200
+        or any(ord(character) < 32 for character in query)
+    ):
+        return None
+    return query
+
+
+def _explicit_wikipedia_query(text: str) -> str | None:
+    polite = r"(?:please\s+|(?:can|could|would|will)\s+you\s+)?"
+    patterns = (
+        rf"^{polite}search\s+(?:on\s+)?wikipedia\s+for\s+(.+)$",
+        rf"^{polite}search\s+for\s+(.+?)\s+on\s+wikipedia$",
+        rf"^{polite}look\s+up\s+(.+?)\s+on\s+wikipedia$",
+        rf"^{polite}find\s+(.+?)\s+on\s+wikipedia$",
+    )
+    normalized = " ".join(text.strip().split()).rstrip(" .?!")
+    for pattern in patterns:
+        match = re.fullmatch(pattern, normalized, flags=re.IGNORECASE)
+        if match is not None:
+            return _canonical_query(match.group(1))
+    return None
