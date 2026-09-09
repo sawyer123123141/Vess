@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import queue
 import re
 import sqlite3
@@ -129,7 +130,24 @@ class FactMemory:
         clean = text.strip()
         if not clean or self._closed or _contains_sensitive_source(clean):
             return []
-        return _validated_candidates(self._extractor(clean, self.known_keys()))
+        deterministic = _deterministic_explicit_candidate(clean)
+        if deterministic is not None:
+            return [deterministic]
+        try:
+            candidates = _validated_candidates(
+                self._extractor(clean, self.known_keys())
+            )
+        except Exception:
+            candidates = []
+        if candidates:
+            return candidates
+        if not _is_durable_note(clean):
+            return []
+        digest = hashlib.blake2s(
+            _normalize_text(clean).encode("utf-8"),
+            digest_size=6,
+        ).hexdigest()
+        return _validated_candidates([FactCandidate(f"note_{digest}", clean)])
 
     def store_candidates(
         self,
@@ -438,6 +456,65 @@ def _normalize_text(value: str) -> str:
 def _contains_sensitive_source(value: str) -> bool:
     normalized = f" {_normalize_text(value)} "
     return any(f" {phrase} " in normalized for phrase in _SENSITIVE_SOURCE_PHRASES)
+
+
+def _deterministic_explicit_candidate(text: str) -> FactCandidate | None:
+    clean = text.strip()
+    favorite = re.fullmatch(
+        r"my\s+favorite\s+(.+?)\s+is\s+(.+?)[.!?]*",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if favorite is not None:
+        key = _topic_key(favorite.group(1), prefix="favorite_")
+        value = favorite.group(2).strip()
+        return _validated_candidate(FactCandidate(key, value))
+
+    personal = re.fullmatch(
+        r"my\s+(.+?)\s+is\s+(.+?)[.!?]*",
+        clean,
+        flags=re.IGNORECASE,
+    )
+    if personal is not None:
+        key = _topic_key(personal.group(1))
+        value = personal.group(2).strip()
+        return _validated_candidate(FactCandidate(key, value))
+    return None
+
+
+def _topic_key(topic: str, *, prefix: str = "") -> str:
+    words = [
+        word
+        for word in _normalize_text(topic).split()
+        if word not in {"a", "an", "my", "s", "the"}
+    ]
+    suffix = "_".join(words)
+    return f"{prefix}{suffix}"[:64]
+
+
+def _is_durable_note(text: str) -> bool:
+    normalized = _normalize_text(text)
+    if not normalized.startswith(("i ", "my ", "our ", "we ")):
+        return False
+    temporary_phrases = (
+        "at the moment",
+        "currently",
+        "for now",
+        "i feel",
+        "i have to",
+        "i need to",
+        "i want to",
+        "right now",
+        "this morning",
+        "this week",
+        "today",
+    )
+    if any(phrase in normalized for phrase in temporary_phrases):
+        return False
+    return re.fullmatch(
+        r"i am (sad|happy|angry|annoyed|upset|tired|excited|bored|stressed|fine|okay)",
+        normalized,
+    ) is None
 
 
 def _tokens(value: str) -> set[str]:

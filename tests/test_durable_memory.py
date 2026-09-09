@@ -112,6 +112,49 @@ class DurableMemoryTests(unittest.TestCase):
 
         self.assertEqual(candidates, [])
 
+    def test_explicit_common_fact_bypasses_nondeterministic_extractor(self) -> None:
+        calls: list[str] = []
+        with tempfile.TemporaryDirectory() as directory:
+            memory = FactMemory(
+                Path(directory) / "memory.sqlite3",
+                lambda text, _known: calls.append(text) or [],
+            )
+
+            candidates = memory.extract_explicit("my favorite color is blue")
+            memory.close()
+
+        self.assertEqual(candidates, [FactCandidate("favorite_color", "blue")])
+        self.assertEqual(calls, [])
+
+    def test_explicit_fact_falls_back_to_stable_note_when_extractor_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            memory = FactMemory(
+                Path(directory) / "memory.sqlite3",
+                lambda _text, _known: (_ for _ in ()).throw(TimeoutError("timed out")),
+            )
+
+            first = memory.extract_explicit("I collect vintage radios")
+            second = memory.extract_explicit("I collect vintage radios")
+            memory.close()
+
+        self.assertEqual(first, second)
+        self.assertEqual(first[0].value, "I collect vintage radios")
+        self.assertTrue(first[0].key.startswith("note_"))
+
+    def test_explicit_fallback_refuses_tasks_and_temporary_feelings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            memory = FactMemory(
+                Path(directory) / "memory.sqlite3",
+                lambda _text, _known: [],
+            )
+
+            task = memory.extract_explicit("to buy milk")
+            temporary = memory.extract_explicit("I feel sad today")
+            memory.close()
+
+        self.assertEqual(task, [])
+        self.assertEqual(temporary, [])
+
     def test_retrieval_is_relevant_bounded_and_quiet_for_unrelated_queries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "memory.sqlite3"

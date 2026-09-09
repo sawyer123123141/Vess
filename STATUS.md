@@ -25,7 +25,7 @@ Committed background and explicit stores, recalls, forgets, refusals, and
 errors now appear in local debug evidence with affected keys and counts.
 Durable facts retain their original user source text plus creation/update
 timestamps for later reference work. Focused memory, prompt, command, delivery,
-LLM, freshness, and interruption verification passes 112/112. The installed
+LLM, freshness, and interruption verification passes 115/115. The installed
 runtime test fixture was also updated to accept the already-existing voice
 style resolver argument. Ollama was not listening during this implementation
 session, so live speech review remains pending; no latency or hardware result is
@@ -44,6 +44,18 @@ live sample measured 779ms speech-to-transcript, 968ms planning, 3.862s first
 TTS synthesis, and 6.904s speech-end-to-playback after the owner closed other
 apps. Those values describe only that single turn and do not establish a
 general performance improvement.
+
+The next live retry showed that explicit storage still depended too heavily on
+the fact-extraction model. One attempt reached the five-second bound and
+reported `durable_memory_error`; the exact retry returned no candidate in
+410ms and correctly refused to claim storage. A later read-only probe of the
+same phrase returned `favorite_color=blue`, confirming nondeterministic
+extraction rather than a database failure. Common explicit forms such as “my
+favorite color is blue” and “my dog's name is Rex” now parse locally into
+stable keys and bypass Ollama. Other clearly durable first-person statements
+fall back to a stable local note when model extraction fails, while sensitive
+source text, tasks, requests, and temporary feelings remain rejected. No live
+acceptance has been claimed for this follow-up yet.
 
 ## 2026-09-08 — live BF16 rejected; planner and stale-TTS waits bounded
 

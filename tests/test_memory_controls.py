@@ -43,10 +43,10 @@ class ExplicitFactMemoryTests(unittest.TestCase):
                 return [FactCandidate("favorite_color", next(values))]
 
             memory = FactMemory(path, extractor)
-            first_candidates = memory.extract_explicit("my favorite color is blue")
-            first = memory.store_candidates("my favorite color is blue", first_candidates)
-            second_candidates = memory.extract_explicit("my favorite color is green")
-            second = memory.store_candidates("my favorite color is green", second_candidates)
+            first_candidates = memory.extract_explicit("first preference")
+            first = memory.store_candidates("first preference", first_candidates)
+            second_candidates = memory.extract_explicit("updated preference")
+            second = memory.store_candidates("updated preference", second_candidates)
             forgotten = memory.forget_relevant("my favorite color")
             remaining = memory.list_facts()
             memory.close()
