@@ -50,7 +50,9 @@ Vess confirms a memory only after it is stored. Forgetting requires one clear
 match, and broad requests such as `forget everything` are not executed. Lasting
 facts, their original user wording, and timestamps remain in the local Vess
 database across restarts. Passwords, credentials, and configured sensitive
-categories are rejected before storage.
+categories are rejected before storage. Automatic background learning only
+examines plausible lasting first-person statements; questions, commands, and
+short corrections do not start a fact-extraction request.
 
 ## Read-only knowledge lookup
 

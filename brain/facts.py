@@ -331,6 +331,17 @@ class FactMemory:
             pass
 
 
+def is_background_memory_candidate(text: str) -> bool:
+    """Return whether an utterance can plausibly contain a lasting user fact."""
+    clean = text.strip()
+    if not clean or clean.endswith("?") or _contains_sensitive_source(clean):
+        return False
+    return (
+        _deterministic_explicit_candidate(clean) is not None
+        or _is_durable_note(clean)
+    )
+
+
 def _validated_candidate(candidate: FactCandidate) -> FactCandidate | None:
     key = candidate.key.strip()
     value = candidate.value.strip()

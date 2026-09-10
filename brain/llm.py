@@ -13,7 +13,11 @@ from urllib import request as url_request
 
 from brain.commands import CommandCall
 from brain.delivery import DeliveryLedger
-from brain.facts import match_direct_memory_query, match_memory_request
+from brain.facts import (
+    is_background_memory_candidate,
+    match_direct_memory_query,
+    match_memory_request,
+)
 from brain.memory import FactCandidate, append_conversation_turn, recent_conversation_turns
 from performance import PerformanceCue, cue_for_label
 
@@ -1577,6 +1581,7 @@ class ConversationWorker:
             and user_request.strip()
             and match_memory_request(user_request) is None
             and match_direct_memory_query(user_request) is None
+            and is_background_memory_candidate(user_request)
         ):
             try:
                 self._durable_memory.remember(user_request)

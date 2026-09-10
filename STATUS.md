@@ -20,9 +20,9 @@ resolves to the bounded query `ada lovel*`. Any ordinary intervening turn still
 ends the context. Regression coverage reproduces the full observed chain and
 proves that it reruns Wikipedia without invoking either turn planning or free-
 form chat. Focused Wikipedia, command, memory, interruption, freshness, and LLM
-verification passes 136/136. Live voice behavior and timing remain pending, so
-no performance improvement is claimed. Formal hardware smoke and full
-acceptance also remain pending.
+verification passes 137/137. The clean voice correction below confirms this
+behavior, but no performance improvement is claimed. Formal hardware smoke and
+full acceptance remain pending.
 
 The first live retry proved that the tool path and immediate correction work:
 `No I meant Ada, lovely` produced `Ada lovel*` and returned Ada Lovelace from
@@ -33,9 +33,30 @@ the search word `im`. The later spelled correction therefore queried
 `im ada lovel*` and selected an unrelated result. Correction parsing now strips
 both split and unsplit forms of that conversational prefix. The exact live
 transcript is in the regression fixture and the focused set still passes
-136/136. The unrelated answer took 17.476s to synthesize and began playback
+137/137. The unrelated answer took 17.476s to synthesize and began playback
 18.615s after speech ended, which is failure evidence rather than a performance
-baseline. One clean live retry of the final correction remains pending.
+baseline.
+
+The clean live retry accepted the final behavior. After the intermediate
+`Aida` lookup returned the opera, Whisper captured the spelled correction and
+Vess generated exactly `ada lovel*`. The request remained source-bound, skipped
+turn planning and free-form chat, and returned the Ada Lovelace Wikipedia URL
+in 368.2ms. End-to-end response time was still poor: transcription took 6.297s,
+TTS synthesis took 5.108s, and playback began 12.241s after speech ended. These
+are measurements from this one accepted correctness retry, not a performance
+baseline or evidence of a speed improvement.
+
+The timing trace also exposed unnecessary shared-GPU work. Every delivered
+utterance, including Wikipedia commands and corrections, was queued for
+background durable-fact extraction. The final correction began about two
+seconds after the preceding tool reply finished, inside the extractor's
+possible five-second Ollama window. That overlap is a code-and-timestamp-based
+inference rather than proof that it caused the entire 6.297s transcription.
+Background extraction now starts only for plausible lasting first-person
+statements. Questions, tool requests, corrections, temporary feelings, and
+sensitive phrases skip it; explicit memory commands keep their existing path.
+Focused verification passes 137/137. A restarted live timing comparison remains
+necessary before claiming any latency benefit.
 
 ## 2026-09-09 — first bounded conversational knowledge tool
 

@@ -111,6 +111,28 @@ class DurableMemoryIntegrationTests(unittest.TestCase):
         self.assertNotIn("Got it.", memory.remembered)
         self.assertNotIn("Another clause you did not hear.", memory.remembered)
 
+    def test_tool_dialogue_does_not_queue_background_fact_extraction(self) -> None:
+        memory = RecordingMemory()
+        worker = _worker(memory)
+
+        for generation_id, user in enumerate(
+            (
+                "search Wikipedia for Ada, Ada lovely",
+                "no, I'm Aida, lovely",
+                "no, no, no, A-D-A",
+            ),
+            start=1,
+        ):
+            worker._finalize_delivered_turn(
+                generation_id,
+                user,
+                "Wikipedia returned a result.",
+                "completed",
+                None,
+            )
+
+        self.assertEqual(memory.remembered, [])
+
     def test_memory_queue_failure_preserves_short_term_turn_and_event_log(self) -> None:
         state = State()
         log = RecordingLog()
