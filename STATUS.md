@@ -55,8 +55,18 @@ inference rather than proof that it caused the entire 6.297s transcription.
 Background extraction now starts only for plausible lasting first-person
 statements. Questions, tool requests, corrections, temporary feelings, and
 sensitive phrases skip it; explicit memory commands keep their existing path.
-Focused verification passes 137/137. A restarted live timing comparison remains
-necessary before claiming any latency benefit.
+Focused verification passes 137/137.
+
+The restarted live comparison supports the contention diagnosis. On the same
+hardware workflow, final-correction transcription fell from 6.297s to 381.7ms,
+speech-end-to-transcript fell from 6.761s to 845.5ms, and speech-end-to-playback
+fell from 12.241s to 5.497s. Wikipedia returned the correct Ada Lovelace source
+in 305.1ms and TTS synthesized the answer in 4.344s. This is one observed
+before/after pair rather than a general benchmark, and other applications or
+GPU conditions were not controlled. The first unprefixed correction in this
+run arrived about 31.5s after playback drained, just beyond the configured 30s
+follow-up window, and was therefore correctly wake-rejected; the wake-prefixed
+retry succeeded.
 
 ## 2026-09-09 — first bounded conversational knowledge tool
 
