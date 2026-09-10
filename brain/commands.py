@@ -180,11 +180,20 @@ class CommandRegistry:
         return None
 
     def match_contextual(self, text: str, turns: Any) -> CommandCall | None:
-        """Resolve a short correction only when recent dialogue expects appearance input."""
+        """Resolve a short correction only when recent dialogue expects an argument."""
         tokens = _tokens(text)
-        if not _is_correction(tokens) or not self._has_recent_appearance_context(turns):
+        if not _is_correction(tokens):
             return None
-        return self._match_color(tokens, allow_fuzzy=True)
+        if (
+            self._search_client is not None
+            and self._has_latest_wikipedia_context(turns)
+        ):
+            query = _contextual_wikipedia_query(text)
+            if query is not None:
+                return CommandCall("lookup_wikipedia", {"query": query})
+        if self._has_recent_appearance_context(turns):
+            return self._match_color(tokens, allow_fuzzy=True)
+        return None
 
     def is_unresolved_appearance_request(self, text: str, turns: Any) -> bool:
         """Identify appearance actions that must fail closed instead of entering chat."""
@@ -264,6 +273,16 @@ class CommandRegistry:
             ):
                 return True
         return False
+
+    def _has_latest_wikipedia_context(self, turns: Any) -> bool:
+        recent = list(turns)
+        if not recent:
+            return False
+        turn = recent[-1]
+        user_tokens = _tokens(str(getattr(turn, "user", "")))
+        return "wikipedia" in user_tokens and bool(
+            {"find", "look", "search"}.intersection(user_tokens)
+        )
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""
@@ -516,3 +535,31 @@ def _explicit_wikipedia_query(text: str) -> str | None:
         if match is not None:
             return _canonical_query(match.group(1))
     return None
+
+
+def _contextual_wikipedia_query(text: str) -> str | None:
+    normalized = " ".join(text.strip().split()).strip(" .?!")
+    patterns = (
+        r"^(?:no[\s,]+)?(?:i\s+)?(?:meant|said)[\s,:-]+(.+)$",
+        r"^actually[\s,:-]+(.+)$",
+    )
+    for pattern in patterns:
+        match = re.fullmatch(pattern, normalized, flags=re.IGNORECASE)
+        if match is None:
+            continue
+        query = _canonical_query(re.sub(r"[,;:]+", " ", match.group(1)))
+        if query is None:
+            return None
+        tokens = _tokens(query)
+        if len(tokens) > 8 or set(tokens).issubset({"it", "that", "this"}):
+            return None
+        return _prefix_correction_query(query)
+    return None
+
+
+def _prefix_correction_query(query: str) -> str:
+    words = query.split()
+    last = words[-1]
+    if len(last) >= 5 and last.isalpha():
+        words[-1] = f"{last[:-1]}*"
+    return " ".join(words)

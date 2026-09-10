@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 import html
 import json
 import re
@@ -40,7 +41,7 @@ class WikipediaSearchClient:
         params = url_parse.urlencode(
             {
                 "q": query,
-                "limit": 1,
+                "limit": 3,
             }
         )
         request = url_request.Request(
@@ -63,9 +64,14 @@ class WikipediaSearchClient:
         pages = body.get("pages", []) if isinstance(body, dict) else []
         if not isinstance(pages, list) or not pages:
             return None
-        page = pages[0]
-        if not isinstance(page, dict):
+        candidates = [page for page in pages if isinstance(page, dict)]
+        if not candidates:
             return None
+        page = (
+            max(candidates, key=lambda candidate: _title_score(query, candidate))
+            if "*" in query
+            else candidates[0]
+        )
         title = page.get("title")
         description = page.get("description")
         extract = page.get("excerpt")
@@ -98,3 +104,18 @@ def _first_spoken_sentence(value: str, max_characters: int = 240) -> str:
         return sentence
     shortened = sentence[: max_characters + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
     return f"{shortened}."
+
+
+def _title_score(query: str, page: dict[str, object]) -> float:
+    title = page.get("title")
+    if not isinstance(title, str):
+        return 0.0
+    needle = _comparison_text(query.replace("*", ""))
+    candidate = _comparison_text(title)
+    if not needle or not candidate:
+        return 0.0
+    return SequenceMatcher(None, needle, candidate).ratio()
+
+
+def _comparison_text(value: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", value.lower()))

@@ -63,4 +63,5 @@ The query goes only to Wikipedia's fixed HTTPS search endpoint. Vess speaks the
 result's short description and records its title and source URL in local event
 evidence. Requests are capped at 200 characters, responses at 256KB, and the
 network wait at four seconds. A newer utterance supersedes the result. This is
-a Wikipedia lookup rather than general web browsing.
+a Wikipedia lookup rather than general web browsing. An immediate correction
+such as `No, I meant Ada Lovelace` reruns the source lookup.

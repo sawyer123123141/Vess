@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 
 from brain.commands import CommandCall, CommandRegistry
 from brain.llm import ConversationWorker, TurnPlan
+from brain.memory import append_conversation_turn
 from brain.web_search import WikipediaResult, WikipediaSearchClient
 from state import State
 
@@ -59,6 +60,59 @@ class WikipediaSearchClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "too large"):
             client.lookup("large result")
 
+    def test_prefix_query_ranks_specific_title_above_generic_first_result(self) -> None:
+        opener = RecordingOpener(
+            {
+                "pages": [
+                    {
+                        "title": "Lovelace",
+                        "description": "Family name",
+                        "excerpt": "Lovelace is a surname.",
+                    },
+                    {
+                        "title": "Ada Lovelace",
+                        "description": "English mathematician (1815–1852)",
+                        "excerpt": "Ada Lovelace was an English mathematician.",
+                    },
+                    {
+                        "title": "Linda Lovelace",
+                        "description": "American actress",
+                        "excerpt": "Linda Lovelace was an American actress.",
+                    },
+                ]
+            }
+        )
+
+        result = WikipediaSearchClient(opener=opener).lookup("Ada lovel*")
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.title, "Ada Lovelace")
+        parsed = urlparse(opener.request.full_url)
+        self.assertEqual(parse_qs(parsed.query)["limit"], ["3"])
+
+    def test_ordinary_query_keeps_provider_relevance_order(self) -> None:
+        opener = RecordingOpener(
+            {
+                "pages": [
+                    {
+                        "title": "Mercury (planet)",
+                        "description": "Smallest planet in the Solar System",
+                    },
+                    {
+                        "title": "Planet",
+                        "description": "Astronomical body orbiting a star",
+                    },
+                ]
+            }
+        )
+
+        result = WikipediaSearchClient(opener=opener).lookup("smallest planet")
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.title, "Mercury (planet)")
+
 
 class WikipediaRegistryTests(unittest.TestCase):
     def test_explicit_lookup_is_validated_and_returns_a_cited_spoken_answer(self) -> None:
@@ -102,6 +156,60 @@ class WikipediaRegistryTests(unittest.TestCase):
         for payload in invalid:
             with self.subTest(payload=payload):
                 self.assertIsNone(registry.validate(payload))
+
+    def test_contextual_correction_retries_the_recent_lookup(self) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for AdderLoveLake",
+            "Wikipedia describes Don Lake as a Canadian actor.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        registry = CommandRegistry(
+            CONFIG,
+            state,
+            search_client=StaticSearchClient(None),
+        )
+
+        call = registry.match_contextual(
+            "no, I meant Ada, lovely",
+            state.conversation_turns,
+        )
+
+        self.assertEqual(
+            call,
+            CommandCall("lookup_wikipedia", {"query": "Ada lovel*"}),
+        )
+
+    def test_lookup_correction_requires_wikipedia_to_be_the_latest_turn(self) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for AdderLoveLake",
+            "Wikipedia describes Don Lake as a Canadian actor.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "tell me something else",
+            "Something else.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        registry = CommandRegistry(
+            CONFIG,
+            state,
+            search_client=StaticSearchClient(None),
+        )
+
+        call = registry.match_contextual(
+            "no, I meant Ada, lovely",
+            state.conversation_turns,
+        )
+
+        self.assertIsNone(call)
 
     def test_network_failure_is_reported_without_inventing_an_answer(self) -> None:
         registry = CommandRegistry(CONFIG, State(), search_client=FailingSearchClient())
@@ -250,6 +358,53 @@ class WikipediaConversationFlowTests(unittest.TestCase):
         self.assertIn("command_result_discarded", names)
         self.assertNotIn("command_executed", [name for name, _ in log.events])
         self.assertIn("command_result_discarded", [name for name, _ in log.events])
+
+    def test_spoken_correction_reruns_lookup_without_planner_or_chat(self) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for AdderLoveLake",
+            "Wikipedia describes Don Lake as a Canadian actor.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        search = StaticSearchClient(
+            WikipediaResult(
+                "Ada Lovelace",
+                "English mathematician (1815–1852)",
+                "https://en.wikipedia.org/wiki/Ada_Lovelace",
+            )
+        )
+        client = ConversationClient()
+        voice = DeliveringVoice()
+        worker = ConversationWorker(
+            CONFIG,
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            command_registry=CommandRegistry(CONFIG, state, search_client=search),
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("no, I meant Ada, lovely")
+        worker.close()
+
+        self.assertEqual(search.queries, ["Ada lovel*"])
+        self.assertEqual(client.plan_calls, 0)
+        self.assertEqual(client.stream_calls, 0)
+        self.assertEqual(
+            voice.clauses,
+            [
+                (
+                    1,
+                    "Wikipedia describes Ada Lovelace as English mathematician "
+                    "(1815–1852).",
+                )
+            ],
+        )
 
 
 class RecordingOpener:

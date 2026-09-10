@@ -19,11 +19,24 @@ immediately; the worker advances to that queued intent after the active request
 returns or reaches its four-second timeout, and the stale result is recorded
 with its evidence but never spoken. Appearance commands retain their atomic
 state commit. Focused provider, validation, planner, command, interruption,
-memory, voice-freshness, and LLM verification passes 128/128. A direct read-only
+memory, voice-freshness, and LLM verification passes 133/133. A direct read-only
 provider probe returned the real Ada Lovelace source successfully. Live voice
 timing and behavior remain pending, so no end-to-end performance claim is made.
 This is a constrained Wikipedia lookup, not general web browsing or arbitrary
 URL fetching.
+
+The owner's first voice check exposed a speech-correction gap rather than a
+provider failure. Whisper transcribed “Ada Lovelace” as `AdderLoveLake`; the
+tool completed in 423.1ms and faithfully recorded that Wikipedia returned Don
+Lake. The follow-up “no, I meant Ada, lovely” then fell through to ordinary
+conversation, which eventually inferred Ada Lovelace but did not rerun the
+source-bound tool. Short corrections after an explicit Wikipedia turn now
+retry the lookup directly. The final correction word becomes a bounded prefix
+query, and the provider ranks at most three returned titles against the full
+corrected phrase instead of trusting result position. A real probe of the exact
+generated query `Ada lovel*` selected Ada Lovelace with the expected source URL.
+The corrected voice flow still needs one live retry; no latency claim is made
+for it yet.
 
 ## 2026-09-09 — direct memory answers bypass turn planning
 
