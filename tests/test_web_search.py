@@ -211,6 +211,68 @@ class WikipediaRegistryTests(unittest.TestCase):
 
         self.assertIsNone(call)
 
+    def test_spelled_correction_keeps_context_across_corrections_and_barge_in(
+        self,
+    ) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for Ada, Ada lovely",
+            "Wikipedia describes Ada Wong as a character in Resident Evil.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "no, I meant out of lovely",
+            "Wikipedia describes Lovelyz as a South Korean girl group.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "no, I'm an aida, lovely",
+            "",
+            status="interrupted",
+            interrupted_clause="I see, Aida Lovelace was a British mathematician.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        registry = CommandRegistry(
+            CONFIG,
+            state,
+            search_client=StaticSearchClient(None),
+        )
+
+        call = registry.match_contextual(
+            "no no no no, A-D-A",
+            state.conversation_turns,
+        )
+
+        self.assertEqual(
+            call,
+            CommandCall("lookup_wikipedia", {"query": "ada lovel*"}),
+        )
+
+    def test_spelled_correction_does_not_reuse_words_from_search_command(self) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for Ada Lovelace",
+            "Wikipedia describes Ada Lovelace as an English mathematician.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        registry = CommandRegistry(
+            CONFIG,
+            state,
+            search_client=StaticSearchClient(None),
+        )
+
+        call = registry.match_contextual("no, A-D-A", state.conversation_turns)
+
+        self.assertEqual(call, CommandCall("lookup_wikipedia", {"query": "ada"}))
+
     def test_network_failure_is_reported_without_inventing_an_answer(self) -> None:
         registry = CommandRegistry(CONFIG, State(), search_client=FailingSearchClient())
 
@@ -393,6 +455,69 @@ class WikipediaConversationFlowTests(unittest.TestCase):
         worker.close()
 
         self.assertEqual(search.queries, ["Ada lovel*"])
+        self.assertEqual(client.plan_calls, 0)
+        self.assertEqual(client.stream_calls, 0)
+        self.assertEqual(
+            voice.clauses,
+            [
+                (
+                    1,
+                    "Wikipedia describes Ada Lovelace as English mathematician "
+                    "(1815–1852).",
+                )
+            ],
+        )
+
+    def test_spelled_barge_in_correction_reruns_lookup_without_chat(self) -> None:
+        state = State()
+        append_conversation_turn(
+            state,
+            "search wikipedia for Ada, Ada lovely",
+            "Wikipedia describes Ada Wong as a character in Resident Evil.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "no, I meant out of lovely",
+            "Wikipedia describes Lovelyz as a South Korean girl group.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        append_conversation_turn(
+            state,
+            "no, I'm an aida, lovely",
+            "",
+            status="interrupted",
+            interrupted_clause="I see, Aida Lovelace was a British mathematician.",
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        search = StaticSearchClient(
+            WikipediaResult(
+                "Ada Lovelace",
+                "English mathematician (1815–1852)",
+                "https://en.wikipedia.org/wiki/Ada_Lovelace",
+            )
+        )
+        client = ConversationClient()
+        voice = DeliveringVoice()
+        worker = ConversationWorker(
+            CONFIG,
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            command_registry=CommandRegistry(CONFIG, state, search_client=search),
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("no no no no, A-D-A")
+        worker.close()
+
+        self.assertEqual(search.queries, ["ada lovel*"])
         self.assertEqual(client.plan_calls, 0)
         self.assertEqual(client.stream_calls, 0)
         self.assertEqual(

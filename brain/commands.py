@@ -186,9 +186,9 @@ class CommandRegistry:
             return None
         if (
             self._search_client is not None
-            and self._has_latest_wikipedia_context(turns)
+            and self._has_active_wikipedia_context(turns)
         ):
-            query = _contextual_wikipedia_query(text)
+            query = _contextual_wikipedia_query(text, turns)
             if query is not None:
                 return CommandCall("lookup_wikipedia", {"query": query})
         if self._has_recent_appearance_context(turns):
@@ -274,15 +274,25 @@ class CommandRegistry:
                 return True
         return False
 
-    def _has_latest_wikipedia_context(self, turns: Any) -> bool:
-        recent = list(turns)
-        if not recent:
+    def _has_active_wikipedia_context(self, turns: Any) -> bool:
+        """Keep a lookup active through a short correction-only exchange."""
+        for turn in reversed(list(turns)[-4:]):
+            user = str(getattr(turn, "user", ""))
+            assistant = str(getattr(turn, "assistant", ""))
+            user_tokens = _tokens(user)
+            if "wikipedia" in user_tokens and bool(
+                {"find", "look", "search"}.intersection(user_tokens)
+            ):
+                return True
+            if assistant.lstrip().lower().startswith("wikipedia describes "):
+                return True
+            if (
+                _is_correction(user_tokens)
+                or getattr(turn, "status", "") == "interrupted"
+            ):
+                continue
             return False
-        turn = recent[-1]
-        user_tokens = _tokens(str(getattr(turn, "user", "")))
-        return "wikipedia" in user_tokens and bool(
-            {"find", "look", "search"}.intersection(user_tokens)
-        )
+        return False
 
     def validate(self, payload: object) -> CommandCall | None:
         """Accept only exact catalog shapes and allowlisted values."""
@@ -537,24 +547,90 @@ def _explicit_wikipedia_query(text: str) -> str | None:
     return None
 
 
-def _contextual_wikipedia_query(text: str) -> str | None:
-    normalized = " ".join(text.strip().split()).strip(" .?!")
-    patterns = (
-        r"^(?:no[\s,]+)?(?:i\s+)?(?:meant|said)[\s,:-]+(.+)$",
-        r"^actually[\s,:-]+(.+)$",
-    )
-    for pattern in patterns:
-        match = re.fullmatch(pattern, normalized, flags=re.IGNORECASE)
-        if match is None:
+def _contextual_wikipedia_query(text: str, turns: Any) -> str | None:
+    terms = _correction_terms(text)
+    if terms is None:
+        return None
+
+    if len(terms) == 1:
+        prior_terms = _latest_correction_terms(turns)
+        if prior_terms is not None:
+            corrected = terms[0]
+            scored = [
+                (
+                    SequenceMatcher(None, corrected.lower(), word.lower()).ratio(),
+                    index,
+                )
+                for index, word in enumerate(prior_terms)
+            ]
+            score, index = max(scored, default=(0.0, 0))
+            if score >= 0.58:
+                prior_terms[index] = corrected
+                terms = prior_terms
+
+    return _prefix_correction_query(" ".join(terms))
+
+
+def _latest_correction_terms(turns: Any) -> list[str] | None:
+    for turn in reversed(list(turns)[-4:]):
+        user = str(getattr(turn, "user", ""))
+        user_tokens = _tokens(user)
+        if _is_correction(user_tokens):
+            terms = _correction_terms(user)
+            if terms is not None and len(terms) >= 2:
+                return terms
             continue
-        query = _canonical_query(re.sub(r"[,;:]+", " ", match.group(1)))
-        if query is None:
-            return None
-        tokens = _tokens(query)
-        if len(tokens) > 8 or set(tokens).issubset({"it", "that", "this"}):
-            return None
-        return _prefix_correction_query(query)
+        if getattr(turn, "status", "") != "interrupted":
+            break
     return None
+
+
+def _correction_terms(text: str) -> list[str] | None:
+    words = "".join(
+        character if character.isalnum() or character == "_" else " "
+        for character in text
+    ).split()
+    while words and words[0].lower() == "no":
+        words.pop(0)
+
+    lowered = [word.lower() for word in words]
+    prefixes = (
+        ("i", "meant"),
+        ("i", "said"),
+        ("i", "mean"),
+        ("i", "m", "an"),
+        ("i", "m", "a"),
+        ("i", "am"),
+        ("actually",),
+    )
+    for prefix in prefixes:
+        if tuple(lowered[: len(prefix)]) == prefix:
+            words = words[len(prefix) :]
+            break
+
+    terms: list[str] = []
+    index = 0
+    while index < len(words):
+        if len(words[index]) == 1 and words[index].isalpha():
+            end = index
+            while (
+                end < len(words)
+                and len(words[end]) == 1
+                and words[end].isalpha()
+            ):
+                end += 1
+            if end - index >= 2:
+                terms.append("".join(words[index:end]).lower())
+                index = end
+                continue
+        terms.append(words[index])
+        index += 1
+
+    if not terms or len(terms) > 8:
+        return None
+    if {term.lower() for term in terms}.issubset({"it", "that", "this"}):
+        return None
+    return terms
 
 
 def _prefix_correction_query(query: str) -> str:

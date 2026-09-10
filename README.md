@@ -63,5 +63,8 @@ The query goes only to Wikipedia's fixed HTTPS search endpoint. Vess speaks the
 result's short description and records its title and source URL in local event
 evidence. Requests are capped at 200 characters, responses at 256KB, and the
 network wait at four seconds. A newer utterance supersedes the result. This is
-a Wikipedia lookup rather than general web browsing. An immediate correction
-such as `No, I meant Ada Lovelace` reruns the source lookup.
+a Wikipedia lookup rather than general web browsing. Corrections such as
+`No, I meant Ada Lovelace` rerun the source lookup. A short chain of corrections
+can also reuse the prior phrase, so spelling `No, A-D-A` after a recognition
+mistake corrects the matching word without dropping into ordinary chat. Normal
+conversation ends that correction context.

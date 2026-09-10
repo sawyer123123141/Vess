@@ -2,6 +2,28 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-10 — chained Wikipedia corrections stay source-bound
+
+The owner's live Wikipedia retry exposed a second correction failure. Whisper
+first captured “Ada, Ada lovely,” then “out of lovely,” then “aida, lovely,” and
+finally the clearly spelled `A-D-A`. Wikipedia faithfully returned Ada Wong and
+Lovelyz for the first two malformed queries. The interrupted third correction
+was stored, but the fourth utterance had lost Wikipedia context and entered
+ordinary chat, which invented an Adventure Time character instead of rerunning
+the source tool. This was a Vess context-routing fault rather than an owner
+pronunciation problem.
+
+Wikipedia context now survives up to four recent correction-only or interrupted
+turns. A spelled single-word correction is compared with the latest multiword
+correction and replaces only its closest word; the recorded sequence therefore
+resolves to the bounded query `ada lovel*`. Any ordinary intervening turn still
+ends the context. Regression coverage reproduces the full observed chain and
+proves that it reruns Wikipedia without invoking either turn planning or free-
+form chat. Focused Wikipedia, command, memory, interruption, freshness, and LLM
+verification passes 136/136. Live voice behavior and timing remain pending, so
+no performance improvement is claimed. Formal hardware smoke and full
+acceptance also remain pending.
+
 ## 2026-09-09 — first bounded conversational knowledge tool
 
 The closed command registry now includes a read-only `lookup_wikipedia` tool.
