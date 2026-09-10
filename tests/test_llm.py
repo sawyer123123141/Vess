@@ -386,6 +386,17 @@ class LlmTests(unittest.TestCase):
         self.assertIn("[[vess:amused|chuckle]]", prompt)
         self.assertIn("Mood: sad", prompt)
 
+    def test_prompt_makes_short_version_request_one_sentence(self) -> None:
+        prompt = build_prompt(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            State(),
+            "Actually, stop. Give me the short version.",
+            performances=PERFORMANCES,
+        )
+
+        self.assertIn("Answer in exactly one short sentence", prompt)
+
     def test_prompt_reserves_appended_events_for_semantically_natural_moments(self) -> None:
         prompt = build_prompt(
             {"personas": {"friendly": "Warm."}},
@@ -596,6 +607,41 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(first_clause["performance"], "thoughtful")
         self.assertGreaterEqual(first_clause["latency_ms"], 0.0)
 
+    def test_short_version_request_stops_after_first_complete_sentence(self) -> None:
+        class VerboseClient(FakeClient):
+            def stream(self, prompt, config):
+                return [
+                    "[[vess:neutral]] Blue light scatters more strongly in the atmosphere. "
+                    "[[vess:neutral]] Red light scatters less. "
+                    "[[vess:neutral]] That is why the sky looks blue."
+                ]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            VerboseClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("Actually, stop. Give me the short version.")
+        worker.close()
+
+        self.assertEqual(
+            voice.clauses,
+            [("Blue light scatters more strongly in the atmosphere.", "neutral")],
+        )
+        self.assertEqual(
+            [turn.assistant for turn in state.conversation_turns],
+            ["Blue light scatters more strongly in the atmosphere."],
+        )
+
     def test_current_utterance_mood_reaches_prompt_and_voice_before_reply(self) -> None:
         state = State()
 
@@ -663,7 +709,7 @@ class LlmTests(unittest.TestCase):
 
         worker.start()
         worker.submit_with_timing(
-            "Actually, stop and keep it short.",
+            "Actually, stop and answer me.",
             {"barge_in_committed": True},
         )
         worker.close()

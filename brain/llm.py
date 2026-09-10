@@ -71,6 +71,13 @@ _SILENT_COMMAND_PHRASES = (
     "without speaking",
     "without saying anything",
 )
+_SHORT_REPLY_PHRASES = (
+    "short version",
+    "brief version",
+    "make that shorter",
+    "keep it short",
+    "answer briefly",
+)
 
 
 @dataclass(frozen=True)
@@ -242,6 +249,11 @@ def build_prompt(
             else:
                 history_lines.append(f"Vess: {turn.assistant}")
         sections.append("\n".join(history_lines))
+    if _requests_short_reply(request):
+        sections.append(
+            "Current response constraint: Answer in exactly one short sentence. "
+            "Give only the answer; do not preface or restate the request."
+        )
     sections.append(f"Current request:\n{request}")
     return "\n\n".join(sections)
 
@@ -249,6 +261,8 @@ def build_prompt(
 def split_clauses(
     chunks: Iterable[str],
     performances: dict[str, dict[str, object]] | None = None,
+    *,
+    max_sentences: int | None = None,
 ) -> Iterator[SpeechClause]:
     """Yield cleaned natural speech clauses with sentence-level performance cues."""
     definitions = performances or {}
@@ -257,38 +271,48 @@ def split_clauses(
     needs_cue = True
     first_clause = True
     event_used = False
+    sentences = 0
 
-    for chunk in chunks:
-        pending += chunk
-        while True:
-            if needs_cue:
-                parsed = _consume_performance_prefix(pending, definitions)
-                if parsed is None:
+    iterator = iter(chunks)
+    try:
+        for chunk in iterator:
+            pending += chunk
+            while True:
+                if needs_cue:
+                    parsed = _consume_performance_prefix(pending, definitions)
+                    if parsed is None:
+                        break
+                    pending, current_cue = parsed
+                    needs_cue = False
+
+                end = _clause_end(pending, allow_early_comma=first_clause)
+                if end is None:
                     break
-                pending, current_cue = parsed
-                needs_cue = False
 
-            end = _clause_end(pending, allow_early_comma=first_clause)
-            if end is None:
-                break
+                boundary = pending[end]
+                clean_text = _clean_spoken_text(pending[: end + 1])
+                pending = pending[end + 1 :]
+                if clean_text:
+                    emitted_cue = current_cue
+                    if emitted_cue.event is not None:
+                        if event_used:
+                            emitted_cue = replace(emitted_cue, event=None)
+                        else:
+                            event_used = True
+                        current_cue = replace(current_cue, event=None)
+                    yield SpeechClause(clean_text, emitted_cue)
+                    first_clause = False
 
-            boundary = pending[end]
-            clean_text = _clean_spoken_text(pending[: end + 1])
-            pending = pending[end + 1 :]
-            if clean_text:
-                emitted_cue = current_cue
-                if emitted_cue.event is not None:
-                    if event_used:
-                        emitted_cue = replace(emitted_cue, event=None)
-                    else:
-                        event_used = True
-                    current_cue = replace(current_cue, event=None)
-                yield SpeechClause(clean_text, emitted_cue)
-                first_clause = False
-
-            if boundary in _STRONG_BOUNDARIES:
-                current_cue = PerformanceCue()
-                needs_cue = True
+                if boundary in _STRONG_BOUNDARIES:
+                    sentences += 1
+                    if max_sentences is not None and sentences >= max_sentences:
+                        return
+                    current_cue = PerformanceCue()
+                    needs_cue = True
+    finally:
+        close = getattr(iterator, "close", None)
+        if close is not None:
+            close()
 
     if needs_cue:
         pending, current_cue = _finish_performance_prefix(pending, definitions)
@@ -818,6 +842,7 @@ class ConversationWorker:
             for clause in split_clauses(
                 self._client.stream(prompt, self._config),
                 self._performances,
+                max_sentences=1 if _requests_short_reply(user_request) else None,
             ):
                 if not self._is_latest(generation_id):
                     self._state.record_debug(
@@ -1738,6 +1763,11 @@ def _requests_silent_command(text: str) -> bool:
     if "don't stop talking" in normalized or "do not stop talking" in normalized:
         return False
     return any(phrase in normalized for phrase in _SILENT_COMMAND_PHRASES)
+
+
+def _requests_short_reply(text: str) -> bool:
+    normalized = " ".join(text.casefold().replace("’", "'").split())
+    return any(phrase in normalized for phrase in _SHORT_REPLY_PHRASES)
 
 
 def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:

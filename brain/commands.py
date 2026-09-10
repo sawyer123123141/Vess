@@ -263,13 +263,24 @@ class CommandRegistry:
     def _has_recent_appearance_context(self, turns: Any) -> bool:
         recent = list(turns)[-3:]
         for turn in reversed(recent):
-            text = f"{getattr(turn, 'user', '')} {getattr(turn, 'assistant', '')}"
-            tokens = _tokens(text)
+            tokens = _tokens(str(getattr(turn, "user", "")))
             normalized = " ".join(tokens)
-            if (
-                _APPEARANCE_WORDS.intersection(tokens)
-                or any(name in tokens for name in self._colors)
+            if _APPEARANCE_WORDS.intersection(tokens):
+                return True
+            assistant_tokens = _tokens(str(getattr(turn, "assistant", "")))
+            if "clarify" in assistant_tokens and _APPEARANCE_WORDS.intersection(
+                assistant_tokens
+            ):
+                return True
+            has_color = bool(
+                any(name in tokens for name in self._colors)
                 or any(name in normalized for name in _COMMON_COLOR_HEX)
+            )
+            verb_index = _command_verb_index(tokens)
+            if (
+                has_color
+                and verb_index is not None
+                and tokens[verb_index] in _CONTROL_VERBS
             ):
                 return True
         return False

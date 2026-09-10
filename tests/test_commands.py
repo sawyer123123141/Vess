@@ -178,6 +178,24 @@ class CommandRegistryTests(unittest.TestCase):
             )
         )
 
+    def test_color_in_ordinary_chat_does_not_create_appearance_context(self) -> None:
+        turns = [
+            ConversationTurn(
+                1.0,
+                "Explain why the sky looks blue during the day in two sentences.",
+                "Short wavelengths scatter more strongly in the atmosphere.",
+                status="interrupted",
+                interrupted_clause="The sky appears blue because...",
+            )
+        ]
+
+        correction = "I said stop, give me the short version"
+
+        self.assertIsNone(self.registry.match_contextual(correction, turns))
+        self.assertFalse(
+            self.registry.is_unresolved_appearance_request(correction, turns)
+        )
+
     def test_validate_accepts_only_exact_allowlisted_call_shape(self) -> None:
         self.assertEqual(
             self.registry.validate(

@@ -2,6 +2,35 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-10 — interruption corrections stay conversational and concise
+
+The owner's live timing pass exposed two independent failures after interrupting
+a factual answer with “Actually, stop. Give me the short version.” The ordinary
+sky question contained the word `blue`; appearance correction routing treated
+that color word alone as recent eye-setting context and returned the appearance
+clarification failure twice. Appearance context now requires an explicit
+appearance term, a real control verb paired with a color, or Vess's explicit
+appearance clarification. Ordinary conversation about a color no longer enters
+the appearance command path, while garbled eye-color clarification remains
+supported.
+
+The restarted retry confirmed that barge-in cancelled the original generation
+and the request reached conversational generation without an appearance error.
+The local model still ignored both “short version” and the global two-sentence
+limit, speaking three sentences. Short-response wording now adds an explicit
+one-sentence generation constraint, and the streamed delivery path independently
+stops after the first complete sentence. This preserves any comma-split speech
+clauses inside that sentence and closes the upstream response stream when it
+stops early. Focused command, LLM, voice-freshness, interruption, memory, and
+Wikipedia verification passes 140/140. A final live retry is pending.
+
+Durable `turn_latency` rows are now confirmed in the restarted runtime. In the
+latest failed short-version retry, transcription took 304.6ms, speech-end to
+transcript took 775.5ms, first-clause generation took 2.746s, first TTS synthesis
+took 6.560s, and playback began 10.083s after speech ended. These are one-run
+diagnostics, not a performance baseline. Formal hardware smoke and full
+acceptance remain pending.
+
 ## 2026-09-10 — chained Wikipedia corrections stay source-bound
 
 The owner's live Wikipedia retry exposed a second correction failure. Whisper
@@ -77,7 +106,7 @@ pre-delivery callback marker; it stores no additional transcript text. Later
 clauses and stale generations cannot publish duplicate or misleading rows.
 Focused latency, audio, tool, memory, and interruption verification passes
 99/99, and the established focused regression set passes 137/137. Live event
-confirmation remains pending after restart.
+confirmation is recorded in the newer update above.
 
 ## 2026-09-09 — first bounded conversational knowledge tool
 
