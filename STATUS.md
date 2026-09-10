@@ -68,6 +68,17 @@ run arrived about 31.5s after playback drained, just beyond the configured 30s
 follow-up window, and was therefore correctly wake-rejected; the wake-prefixed
 retry succeeded.
 
+Latency evidence now persists beyond the browser's 20-event diagnostic window.
+The first physically started clause of each current generation appends one
+`turn_latency` record containing endpoint, transcription, first-clause, TTS
+worker wait, first synthesis, first audio, and speech-end-to-playback timings.
+It also records whether microphone timing is authoritative and names the
+pre-delivery callback marker; it stores no additional transcript text. Later
+clauses and stale generations cannot publish duplicate or misleading rows.
+Focused latency, audio, tool, memory, and interruption verification passes
+99/99, and the established focused regression set passes 137/137. Live event
+confirmation remains pending after restart.
+
 ## 2026-09-09 — first bounded conversational knowledge tool
 
 The closed command registry now includes a read-only `lookup_wikipedia` tool.

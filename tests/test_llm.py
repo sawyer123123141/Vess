@@ -63,11 +63,12 @@ class LlmTests(unittest.TestCase):
     def test_first_playback_derives_generation_scoped_conversation_latency(self) -> None:
         state = State()
         voice = RecordingVoice()
+        log = RecordingLog()
         worker = ConversationWorker(
             {"personas": {"friendly": "Warm."}},
             {"neutral": {}},
             state,
-            RecordingLog(),
+            log,
             FakeClient(),
             voice,
             performances=PERFORMANCES,
@@ -101,6 +102,13 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(initial["endpoint_wait_ms"], 450.0)
         self.assertIsNone(initial["tts_first_audio_ms"])
 
+        worker.handle_synthesis_timing(
+            {
+                "generation_id": 1,
+                "worker_wait_ms": 25.0,
+                "synthesis_ms": 1475.0,
+            }
+        )
         worker.handle_delivery(
             "clause_started",
             {
@@ -113,14 +121,35 @@ class LlmTests(unittest.TestCase):
         values = state.debug_snapshot()["values"]
         self.assertEqual(values["tts_first_audio_ms"], 1500.0)
         self.assertEqual(values["speech_end_to_playback_ms"], 4500.0)
+        latency = next(payload for name, payload in log.events if name == "turn_latency")
+        self.assertEqual(
+            latency,
+            {
+                "generation_id": 1,
+                "latency_timing_valid": True,
+                "playback_marker": "pre_delivery_callback",
+                "endpoint_wait_ms": 450.0,
+                "transcription_queue_ms": 50.0,
+                "transcription_ms": 500.0,
+                "speech_to_transcript_ms": 1000.0,
+                "utterance_seconds": 1.0,
+                "transcription_rtf": 0.5,
+                "llm_first_clause_ms": 1000.0,
+                "tts_worker_wait_ms": 25.0,
+                "tts_first_synthesis_ms": 1475.0,
+                "tts_first_audio_ms": 1500.0,
+                "speech_end_to_playback_ms": 4500.0,
+            },
+        )
 
     def test_cancelled_generation_cannot_publish_delayed_playback_latency(self) -> None:
         state = State()
+        log = RecordingLog()
         worker = ConversationWorker(
             {"personas": {"friendly": "Warm."}},
             {"neutral": {}},
             state,
-            RecordingLog(),
+            log,
             FakeClient(),
             RecordingVoice(),
             performances=PERFORMANCES,
@@ -156,6 +185,7 @@ class LlmTests(unittest.TestCase):
         values = state.debug_snapshot()["values"]
         self.assertIsNone(values["tts_first_audio_ms"])
         self.assertIsNone(values["speech_end_to_playback_ms"])
+        self.assertNotIn("turn_latency", [name for name, _payload in log.events])
 
     def test_split_clauses_keeps_short_comma_phrase_together(self) -> None:
         self.assertEqual(

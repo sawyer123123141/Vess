@@ -1428,6 +1428,7 @@ class ConversationWorker:
             latency = self._latency_by_generation.get(generation_id)
             if generation_id == self._latest_generation and latency is not None:
                 latency["first_clause_ready_at"] = first_clause_ready_at
+                latency["llm_first_clause_ms"] = rounded
                 self._state.update_debug(llm_first_clause_ms=rounded)
         self._state.record_debug(
             "llm_first_clause",
@@ -1461,9 +1462,13 @@ class ConversationWorker:
             ):
                 return
             latency["first_tts_synthesis_reported"] = True
+            rounded_wait = round(max(float(worker_wait_ms), 0.0), 1)
+            rounded_synthesis = round(max(float(synthesis_ms), 0.0), 1)
+            latency["tts_worker_wait_ms"] = rounded_wait
+            latency["tts_first_synthesis_ms"] = rounded_synthesis
             self._state.update_debug(
-                tts_worker_wait_ms=round(max(float(worker_wait_ms), 0.0), 1),
-                tts_first_synthesis_ms=round(max(float(synthesis_ms), 0.0), 1),
+                tts_worker_wait_ms=rounded_wait,
+                tts_first_synthesis_ms=rounded_synthesis,
             )
 
     def _record_playback_latency(
@@ -1481,6 +1486,7 @@ class ConversationWorker:
         ):
             return
 
+        event_payload: dict[str, object] | None = None
         with self._request_lock:
             if generation_id != self._latest_generation:
                 return
@@ -1498,18 +1504,46 @@ class ConversationWorker:
                     * 1000.0,
                     1,
                 )
+            tts_first_audio_ms = round(
+                max(
+                    float(playback_delivery_started_at) - first_clause_ready_at,
+                    0.0,
+                )
+                * 1000.0,
+                1,
+            )
             latency["playback_reported"] = True
+            latency["tts_first_audio_ms"] = tts_first_audio_ms
+            latency["speech_end_to_playback_ms"] = speech_end_to_playback_ms
             self._state.update_debug(
-                tts_first_audio_ms=round(
-                    max(
-                        float(playback_delivery_started_at) - first_clause_ready_at,
-                        0.0,
-                    )
-                    * 1000.0,
-                    1,
-                ),
+                tts_first_audio_ms=tts_first_audio_ms,
                 speech_end_to_playback_ms=speech_end_to_playback_ms,
             )
+
+            fields = (
+                "endpoint_wait_ms",
+                "transcription_queue_ms",
+                "transcription_ms",
+                "speech_to_transcript_ms",
+                "utterance_seconds",
+                "transcription_rtf",
+                "llm_first_clause_ms",
+                "tts_worker_wait_ms",
+                "tts_first_synthesis_ms",
+                "tts_first_audio_ms",
+                "speech_end_to_playback_ms",
+            )
+            event_payload = {
+                "generation_id": generation_id,
+                "latency_timing_valid": bool(
+                    latency.get("latency_timing_valid", False)
+                ),
+                "playback_marker": "pre_delivery_callback",
+                **{field: latency.get(field) for field in fields},
+            }
+
+        if event_payload is not None:
+            self._event_log.append("turn_latency", event_payload)
 
     def _clear_latency_locked(self, generation_id: int) -> None:
         self._latency_by_generation.pop(generation_id, None)
