@@ -600,6 +600,8 @@ def _correction_terms(text: str) -> list[str] | None:
         ("i", "mean"),
         ("i", "m", "an"),
         ("i", "m", "a"),
+        ("i", "m"),
+        ("im",),
         ("i", "am"),
         ("actually",),
     )

@@ -24,6 +24,19 @@ verification passes 136/136. Live voice behavior and timing remain pending, so
 no performance improvement is claimed. Formal hardware smoke and full
 acceptance also remain pending.
 
+The first live retry proved that the tool path and immediate correction work:
+`No I meant Ada, lovely` produced `Ada lovel*` and returned Ada Lovelace from
+Wikipedia in 297.0ms. Continuing the deliberately broken sequence exposed one
+remaining parser error. Whisper captured `No, I'm Aida, lovely`; punctuation
+normalization split “I'm” into `i m`, and the spelling combiner retained it as
+the search word `im`. The later spelled correction therefore queried
+`im ada lovel*` and selected an unrelated result. Correction parsing now strips
+both split and unsplit forms of that conversational prefix. The exact live
+transcript is in the regression fixture and the focused set still passes
+136/136. The unrelated answer took 17.476s to synthesize and began playback
+18.615s after speech ended, which is failure evidence rather than a performance
+baseline. One clean live retry of the final correction remains pending.
+
 ## 2026-09-09 — first bounded conversational knowledge tool
 
 The closed command registry now includes a read-only `lookup_wikipedia` tool.

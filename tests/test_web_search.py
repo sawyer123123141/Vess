@@ -231,7 +231,7 @@ class WikipediaRegistryTests(unittest.TestCase):
         )
         append_conversation_turn(
             state,
-            "no, I'm an aida, lovely",
+            "no, I'm Aida, lovely",
             "",
             status="interrupted",
             interrupted_clause="I see, Aida Lovelace was a British mathematician.",
@@ -486,7 +486,7 @@ class WikipediaConversationFlowTests(unittest.TestCase):
         )
         append_conversation_turn(
             state,
-            "no, I'm an aida, lovely",
+            "no, I'm Aida, lovely",
             "",
             status="interrupted",
             interrupted_clause="I see, Aida Lovelace was a British mathematician.",
