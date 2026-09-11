@@ -79,6 +79,16 @@ _SHORT_REPLY_PHRASES = (
     "keep it short",
     "answer briefly",
 )
+_SHORT_REPLY_FOLLOWUPS = frozenset({
+    "short version",
+    "short answer",
+    "brief version",
+    "give me the short version",
+    "give me the short answer",
+    "make that shorter",
+    "keep it short",
+    "answer briefly",
+})
 
 
 @dataclass(frozen=True)
@@ -760,7 +770,9 @@ class ConversationWorker:
             ):
                 return
 
-            plan = self._plan_turn(generation_id, user_request)
+            plan = self._short_reply_followup_plan(generation_id, user_request)
+            if plan is None:
+                plan = self._plan_turn(generation_id, user_request)
             if not self._is_latest(generation_id):
                 self._state.record_debug(
                     "stale_response_cancelled",
@@ -965,6 +977,32 @@ class ConversationWorker:
             payload["tool_name"] = plan.tool_call["name"]
         self._state.record_debug("turn_plan_completed", **payload)
         return plan
+
+    def _short_reply_followup_plan(
+        self,
+        generation_id: int,
+        user_request: str,
+    ) -> TurnPlan | None:
+        if not _is_short_reply_followup(user_request):
+            return None
+        max_age_seconds, max_turns = _memory_limits(self._config)
+        turns = recent_conversation_turns(
+            self._state,
+            max_age_seconds=max_age_seconds,
+            max_turns=max_turns,
+        )
+        if not turns or turns[-1].status != "interrupted":
+            return None
+        with self._state.locked():
+            mood = self._state.mood if self._state.mood in self._moods else "neutral"
+        self._state.update_debug(turn_plan_ms=0.0)
+        self._state.record_debug(
+            "turn_plan_skipped",
+            generation_id=generation_id,
+            reason="short_reply_after_interruption",
+            mood=mood,
+        )
+        return TurnPlan(mood, False, None)
 
     def _try_explicit_command(
         self,
@@ -1770,6 +1808,13 @@ def _requests_silent_command(text: str) -> bool:
 def _requests_short_reply(text: str) -> bool:
     normalized = " ".join(text.casefold().replace("’", "'").split())
     return any(phrase in normalized for phrase in _SHORT_REPLY_PHRASES)
+
+
+def _is_short_reply_followup(text: str) -> bool:
+    words = _request_key(text).split()
+    while words and words[0] in {"actually", "stop", "and", "please"}:
+        words.pop(0)
+    return " ".join(words) in _SHORT_REPLY_FOLLOWUPS
 
 
 def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:

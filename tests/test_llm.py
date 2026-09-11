@@ -648,6 +648,81 @@ class LlmTests(unittest.TestCase):
             ["Blue light scatters more strongly in the atmosphere."],
         )
 
+    def test_short_reply_after_interruption_skips_turn_planning(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        state = State()
+        append_conversation_turn(
+            state,
+            "Explain why the sky looks blue.",
+            "The sky looks blue because sunlight scatters",
+            timestamp=time.time(),
+            max_age_seconds=600.0,
+            max_turns=8,
+            status="interrupted",
+            interrupted_clause="through the atmosphere.",
+        )
+        voice = RecordingVoice()
+        client = CountingClient()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("stop, give me the short answer")
+        worker.close()
+
+        self.assertEqual(client.plan_requests, [])
+        self.assertIn(
+            "turn_plan_skipped",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_short_question_without_interruption_still_uses_turn_planning(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        state = State()
+        voice = RecordingVoice()
+        client = CountingClient()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+        )
+        voice.delivery_callback = worker.handle_delivery
+
+        worker.start()
+        worker.submit("Give me the short answer: why is the sky blue?")
+        worker.close()
+
+        self.assertEqual(
+            client.plan_requests,
+            ["Give me the short answer: why is the sky blue?"],
+        )
+
     def test_current_utterance_mood_reaches_prompt_and_voice_before_reply(self) -> None:
         state = State()
 
