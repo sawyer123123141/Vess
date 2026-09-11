@@ -2,6 +2,25 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-11 — explicit short answers receive a spoken-word budget
+
+The accepted interruption retry answered correctly, but its approximately
+116-character first clause still took 3.483s to synthesize. The TTS worker wait
+was 0.1ms, so queuing was not the cause in that turn. Inspection of the locally
+installed Chatterbox Turbo implementation confirmed that its public generation
+path returns a complete waveform and exposes no incremental audio stream. The
+smallest low-risk change is therefore to reduce only replies for which the user
+explicitly requests a short answer, without changing the selected voice or
+splitting ordinary sentences at new boundaries.
+
+Those requests now ask the local model for exactly one sentence of at most 12
+spoken words. The existing delivery limit still stops after the first complete
+sentence. Focused language, clause, audio, interruption, and freshness coverage
+passes 77/77. Three text-only probes against the loaded local model each obeyed
+the constraint with the same ten-word factual answer. Vess has been restarted
+and warmed for owner listening review. No speech-latency improvement is claimed
+until that real playback check supplies timing and naturalness evidence.
+
 ## 2026-09-11 — preserve speech during barge-in transcription
 
 The final concise-answer retry exposed an audio handoff loss rather than a
