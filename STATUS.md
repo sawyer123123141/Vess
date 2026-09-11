@@ -17,9 +17,24 @@ Those requests now ask the local model for exactly one sentence of at most 12
 spoken words. The existing delivery limit still stops after the first complete
 sentence. Focused language, clause, audio, interruption, and freshness coverage
 passes 77/77. Three text-only probes against the loaded local model each obeyed
-the constraint with the same ten-word factual answer. Vess has been restarted
-and warmed for owner listening review. No speech-latency improvement is claimed
-until that real playback check supplies timing and naturalness evidence.
+the constraint with the same ten-word factual answer.
+
+The owner's matched live retry produced an eight-word, 55-character answer.
+First TTS synthesis fell from 3.483s to 2.660s and speech-end-to-playback fell
+from 6.513s to 4.633s. This is one matched before/after observation rather than
+a general benchmark. The answer remained accurate and the old generation was
+cancelled cleanly; subjective voice naturalness was not reported.
+
+That trace also showed 1.101s spent in turn planning for the modifier-only
+follow-up `stop, give me the short answer`. Vess now skips planning only when
+the latest delivered turn is interrupted and the new request contains nothing
+beyond a recognized brevity follow-up. Explicit and contextual commands still
+run first, unresolved appearance requests still fail closed, and a standalone
+short factual question still uses normal planning. The retained current mood is
+recorded with `turn_plan_skipped`, while `turn_plan_ms` reports 0.0ms. Focused
+conversation, command, memory, interruption, and delivery coverage passes
+177/177. Vess has been restarted and warmed; matched live timing remains
+pending, so no end-to-end gain is claimed for the planner bypass yet.
 
 ## 2026-09-11 — preserve speech during barge-in transcription
 
