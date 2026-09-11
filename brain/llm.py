@@ -253,7 +253,8 @@ def build_prompt(
     if _requests_short_reply(request):
         sections.append(
             "Current response constraint: Answer in exactly one short sentence. "
-            "Give only the answer; do not preface or restate the request."
+            "Use no more than 12 spoken words. Give only the answer; do not "
+            "preface or restate the request."
         )
     sections.append(f"Current request:\n{request}")
     return "\n\n".join(sections)

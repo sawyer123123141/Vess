@@ -401,6 +401,7 @@ class LlmTests(unittest.TestCase):
                 )
 
                 self.assertIn("Answer in exactly one short sentence", prompt)
+                self.assertIn("Use no more than 12 spoken words", prompt)
 
     def test_prompt_reserves_appended_events_for_semantically_natural_moments(self) -> None:
         prompt = build_prompt(
