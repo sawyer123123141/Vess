@@ -481,6 +481,48 @@ class AudioLoopTests(unittest.TestCase):
         )
         _stop_loop(loop, worker)
 
+    def test_false_interruption_resolution_clears_active_capture(self) -> None:
+        state = State(speaking=True)
+        detector = SequenceDetector([True, False])
+        coordinator = RecordingCoordinator(state)
+        loop = AudioLoop(
+            _small_audio_config(barge_in_enabled=True),
+            state,
+            RecordingLog(),
+            lambda _: None,
+            transcribe=lambda _: "",
+            preprocessor=RecordingPreprocessor(),
+            interruption_detector=detector,
+            turn_coordinator=coordinator,
+        )
+        worker = threading.Thread(target=loop._run, daemon=True)
+        worker.start()
+
+        loop._blocks.put(np.array([0.3, 0.3], dtype=np.float32))
+        self.assertTrue(
+            _wait_until(
+                lambda: state.debug_snapshot()["values"].get(
+                    "barge_in_capture_active"
+                )
+                is True
+            )
+        )
+
+        with state.locked():
+            state.listening = False
+        loop._blocks.put(np.array([0.3, 0.3], dtype=np.float32))
+
+        self.assertTrue(
+            _wait_until(
+                lambda: state.debug_snapshot()["values"].get(
+                    "barge_in_capture_active"
+                )
+                is False
+            )
+        )
+        self.assertGreaterEqual(detector.resets, 1)
+        _stop_loop(loop, worker)
+
     def test_overlap_capture_continues_after_candidate_pause_and_transcript_bypasses_wake_gate(self) -> None:
         state = State(speaking=True)
         coordinator = RecordingCoordinator(state, pause_speaking=True)

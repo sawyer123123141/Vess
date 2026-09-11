@@ -398,6 +398,11 @@ class AudioLoop:
                 self._observe_capture_sequence(block)
                 with self._state.locked():
                     speaking = self._state.speaking
+                    listening = self._state.listening
+
+                if self._barge_in_capture_active and not listening:
+                    self._reset_barge_in_capture()
+                    self._state.update_debug(barge_in_capture_active=False)
 
                 if self._barge_in_decision_pending.is_set():
                     self._handle_listening_block(block, decision_pending=True)
