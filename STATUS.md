@@ -33,8 +33,25 @@ run first, unresolved appearance requests still fail closed, and a standalone
 short factual question still uses normal planning. The retained current mood is
 recorded with `turn_plan_skipped`, while `turn_plan_ms` reports 0.0ms. Focused
 conversation, command, memory, interruption, and delivery coverage passes
-177/177. Vess has been restarted and warmed; matched live timing remains
-pending, so no end-to-end gain is claimed for the planner bypass yet.
+177/177.
+
+The matched retry confirmed `turn_plan_skipped` and 0.0ms planning, but did not
+show an end-to-end improvement over the immediately preceding run. First-clause
+generation varied upward from 1.324s to 1.944s, TTS varied from 2.660s to
+3.432s, and speech-end-to-playback was 6.126s instead of 4.633s. The latter is
+still slightly below the original 6.513s sample, but these noisy observations
+do not isolate a speedup from the planner bypass. The structural 1.101s planner
+call is absent; broader latency benefit remains unclaimed.
+
+The same trace exposed a separate false-interruption cleanup fault. Vess paused
+the replacement answer, timed the candidate out after about two seconds, and
+resumed playback, but the audio loop's `barge_in_capture_active` flag remained
+true after the generation drained. Once the coordinator has ended its listening
+state, the audio loop now clears that stale capture, resets its
+assembler and detector, and publishes the cleared debug value on the next
+microphone block. A deterministic regression reproduces the stuck state before
+the change and passes afterward. The focused regression set passes 178/178;
+live cleanup confirmation remains pending.
 
 ## 2026-09-11 — preserve speech during barge-in transcription
 
