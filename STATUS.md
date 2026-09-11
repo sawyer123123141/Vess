@@ -19,9 +19,18 @@ fragment on the existing newest-only transcription queue. A deterministic
 regression holds the first transcription open, speaks a second utterance during
 that window, and proves the second transcript is dispatched as the active
 conversation follow-up. Focused audio, coordinator, interruption, freshness,
-LLM, command, memory, and Wikipedia verification passes 173/173. Live voice
-confirmation after restart remains pending. Formal hardware smoke and full
-acceptance remain pending.
+LLM, command, memory, and Wikipedia verification passes 173/173.
+
+The restarted live retry accepted the handoff. A deliberate pause split the
+spoken correction into a committed barge-in transcript of `stop` followed
+2.078s later by the complete follow-up `give me the short answer`. The temporary
+response to `stop` entered synthesis but was skipped as stale before playback.
+The follow-up retained the interrupted sky explanation as context and produced
+one concise sentence with no appearance-command confusion. Transcription took
+582.8ms, first-clause generation took 1.988s, first TTS synthesis took 3.483s,
+and playback began 6.513s after speech ended. This is one accepted hardware
+observation rather than a general performance baseline. Formal hardware smoke
+and full acceptance remain pending.
 
 ## 2026-09-10 — interruption corrections stay conversational and concise
 
