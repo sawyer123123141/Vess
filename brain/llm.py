@@ -73,6 +73,7 @@ _SILENT_COMMAND_PHRASES = (
 )
 _SHORT_REPLY_PHRASES = (
     "short version",
+    "short answer",
     "brief version",
     "make that shorter",
     "keep it short",

@@ -21,15 +21,22 @@ limit, speaking three sentences. Short-response wording now adds an explicit
 one-sentence generation constraint, and the streamed delivery path independently
 stops after the first complete sentence. This preserves any comma-split speech
 clauses inside that sentence and closes the upstream response stream when it
-stops early. Focused command, LLM, voice-freshness, interruption, memory, and
-Wikipedia verification passes 140/140. A final live retry is pending.
+stops early.
+
+The first post-fix live retry exposed one bounded vocabulary gap: Whisper heard
+“stop, give me the short answer,” while the detector recognized `short version`
+but not `short answer`. Barge-in and conversational routing were correct, but
+the constraint stayed off and the model produced one long sentence split into
+two speech clauses. The observed phrase is now an exact tested synonym. Focused
+command, LLM, voice-freshness, interruption, memory, and Wikipedia verification
+passes 140/140. A final live retry after restart is pending.
 
 Durable `turn_latency` rows are now confirmed in the restarted runtime. In the
-latest failed short-version retry, transcription took 304.6ms, speech-end to
-transcript took 775.5ms, first-clause generation took 2.746s, first TTS synthesis
-took 6.560s, and playback began 10.083s after speech ended. These are one-run
-diagnostics, not a performance baseline. Formal hardware smoke and full
-acceptance remain pending.
+first post-fix retry, transcription took 305.6ms, speech-end to transcript took
+773.4ms, first-clause generation took 3.236s, first TTS synthesis took 8.995s,
+and playback began 13.010s after speech ended. These are one-run diagnostics,
+not a performance baseline. Formal hardware smoke and full acceptance remain
+pending.
 
 ## 2026-09-10 — chained Wikipedia corrections stay source-bound
 

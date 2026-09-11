@@ -386,16 +386,21 @@ class LlmTests(unittest.TestCase):
         self.assertIn("[[vess:amused|chuckle]]", prompt)
         self.assertIn("Mood: sad", prompt)
 
-    def test_prompt_makes_short_version_request_one_sentence(self) -> None:
-        prompt = build_prompt(
-            {"personas": {"friendly": "Warm."}},
-            {"neutral": {}},
-            State(),
+    def test_prompt_makes_short_reply_requests_one_sentence(self) -> None:
+        for request in (
             "Actually, stop. Give me the short version.",
-            performances=PERFORMANCES,
-        )
+            "Stop, give me the short answer.",
+        ):
+            with self.subTest(request=request):
+                prompt = build_prompt(
+                    {"personas": {"friendly": "Warm."}},
+                    {"neutral": {}},
+                    State(),
+                    request,
+                    performances=PERFORMANCES,
+                )
 
-        self.assertIn("Answer in exactly one short sentence", prompt)
+                self.assertIn("Answer in exactly one short sentence", prompt)
 
     def test_prompt_reserves_appended_events_for_semantically_natural_moments(self) -> None:
         prompt = build_prompt(
