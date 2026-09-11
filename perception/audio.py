@@ -400,10 +400,7 @@ class AudioLoop:
                     speaking = self._state.speaking
 
                 if self._barge_in_decision_pending.is_set():
-                    self._state.update_debug(
-                        audio_ignored=True,
-                        barge_in_decision_pending=True,
-                    )
+                    self._handle_listening_block(block, decision_pending=True)
                     continue
 
                 if speaking or self._barge_in_capture_active:
@@ -417,36 +414,7 @@ class AudioLoop:
                         self._state.update_debug(audio_ignored=True)
                     continue
 
-                utterance = self._assembler.push_with_timing(block.samples)
-                status = self._assembler.status()
-                with self._state.locked():
-                    self._state.listening = bool(status["vad_active"])
-                peak = float(np.max(np.abs(block.samples))) if block.samples.size else 0.0
-                self._state.update_debug(
-                    audio_ignored=False,
-                    barge_in_decision_pending=False,
-                    mic_peak=round(peak, 4),
-                    transcription_queue=self._utterances.qsize(),
-                    **status,
-                )
-                if utterance is not None:
-                    if self._transcriber_failed.is_set():
-                        self._state.record_debug(
-                            "audio_dropped", reason="transcriber_unavailable"
-                        )
-                    else:
-                        speech_ended_at = None
-                        if utterance.speech_end_offset_samples is not None:
-                            speech_ended_at = (
-                                block.received_at
-                                - utterance.speech_end_offset_samples / self._sample_rate
-                            )
-                        self._queue_latest_utterance(
-                            utterance.samples,
-                            speech_ended_at,
-                            time.perf_counter(),
-                            barge_in=False,
-                        )
+                self._handle_listening_block(block, decision_pending=False)
         finally:
             with self._state.locked():
                 self._state.listening = False
@@ -520,6 +488,43 @@ class AudioLoop:
             speech_ended_at,
             time.perf_counter(),
             barge_in=True,
+        )
+
+    def _handle_listening_block(
+        self,
+        block: CapturedAudioBlock,
+        *,
+        decision_pending: bool,
+    ) -> None:
+        """Capture normal speech even while the prior interruption is transcribed."""
+        utterance = self._assembler.push_with_timing(block.samples)
+        status = self._assembler.status()
+        with self._state.locked():
+            self._state.listening = bool(status["vad_active"])
+        peak = float(np.max(np.abs(block.samples))) if block.samples.size else 0.0
+        self._state.update_debug(
+            audio_ignored=False,
+            barge_in_decision_pending=decision_pending,
+            mic_peak=round(peak, 4),
+            transcription_queue=self._utterances.qsize(),
+            **status,
+        )
+        if utterance is None:
+            return
+        if self._transcriber_failed.is_set():
+            self._state.record_debug("audio_dropped", reason="transcriber_unavailable")
+            return
+        speech_ended_at = None
+        if utterance.speech_end_offset_samples is not None:
+            speech_ended_at = (
+                block.received_at
+                - utterance.speech_end_offset_samples / self._sample_rate
+            )
+        self._queue_latest_utterance(
+            utterance.samples,
+            speech_ended_at,
+            time.perf_counter(),
+            barge_in=False,
         )
 
     def _handle_preprocessor_error(self, error: Exception) -> None:

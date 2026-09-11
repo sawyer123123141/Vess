@@ -2,6 +2,27 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-11 — preserve speech during barge-in transcription
+
+The final concise-answer retry exposed an audio handoff loss rather than a
+language-model failure. The owner said “stop, give me the short answer.” Vess
+correctly captured and committed `stop`, but while Whisper transcribed that
+first fragment the microphone loop marked every new audio block ignored. It
+therefore discarded the middle of the continued phrase and later delivered
+only `your answer` to conversation generation. The requested brevity rule could
+not activate from that incomplete transcript.
+
+Normal utterance assembly now continues while a committed barge-in fragment is
+being transcribed. Because playback is already paused during this decision,
+continued microphone speech can be buffered safely and queued behind the first
+fragment on the existing newest-only transcription queue. A deterministic
+regression holds the first transcription open, speaks a second utterance during
+that window, and proves the second transcript is dispatched as the active
+conversation follow-up. Focused audio, coordinator, interruption, freshness,
+LLM, command, memory, and Wikipedia verification passes 173/173. Live voice
+confirmation after restart remains pending. Formal hardware smoke and full
+acceptance remain pending.
+
 ## 2026-09-10 — interruption corrections stay conversational and concise
 
 The owner's live timing pass exposed two independent failures after interrupting

@@ -511,6 +511,52 @@ class AudioLoopTests(unittest.TestCase):
         self.assertEqual(dispatched, [])
         _stop_loop(loop, worker)
 
+    def test_speech_during_barge_in_transcription_is_kept_as_followup(self) -> None:
+        state = State(speaking=True)
+        coordinator = RecordingCoordinator(state, pause_speaking=True)
+        dispatched: list[str] = []
+        transcription_started = threading.Event()
+        release_transcription = threading.Event()
+        transcriptions = iter(["stop", "give me the short answer"])
+
+        def transcribe(_samples: np.ndarray) -> str:
+            text = next(transcriptions)
+            if text == "stop":
+                transcription_started.set()
+                release_transcription.wait(timeout=1.0)
+            return text
+
+        loop = AudioLoop(
+            _small_audio_config(barge_in_enabled=True),
+            state,
+            RecordingLog(),
+            dispatched.append,
+            transcribe=transcribe,
+            preprocessor=RecordingPreprocessor(),
+            interruption_detector=SequenceDetector([True, False]),
+            turn_coordinator=coordinator,
+        )
+        loop._conversation_until = time.time() + 30.0
+        worker = threading.Thread(target=loop._run, daemon=True)
+        worker.start()
+
+        try:
+            loop._blocks.put(np.array([0.3, 0.3], dtype=np.float32))
+            loop._blocks.put(np.array([0.0, 0.0], dtype=np.float32))
+            self.assertTrue(transcription_started.wait(timeout=0.5))
+
+            loop._blocks.put(np.array([0.4, 0.4], dtype=np.float32))
+            loop._blocks.put(np.array([0.0, 0.0], dtype=np.float32))
+            self.assertTrue(_wait_until(loop._blocks.empty))
+            release_transcription.set()
+
+            self.assertTrue(
+                _wait_until(lambda: dispatched == ["give me the short answer"])
+            )
+        finally:
+            release_transcription.set()
+            _stop_loop(loop, worker)
+
     def test_empty_overlap_transcript_is_sent_to_coordinator_for_rollback(self) -> None:
         state = State(speaking=True)
         coordinator = RecordingCoordinator(state, pause_speaking=True)
