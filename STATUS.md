@@ -15,8 +15,15 @@ Diagnostics retain the existing `simple_social_turn` planning-skip event and
 add `social_reflex_answered`. Five focused tests cover model bypass, mood
 preservation, mixed intent, pending command context, and physical-delivery
 accounting. All five pass. Based on the preceding warm live trace, this removes
-a 3.003s model wait from that exact gratitude case; hardware validation of the
-new path is still pending, so no general latency improvement is claimed.
+a 3.003s model wait from that exact gratitude case.
+
+The owner's live retry followed the intended path: `social_reflex_answered` was
+recorded, planning remained 0ms, the local clause was ready in 1.1ms, synthesis
+took 1.305s, and playback began 2.509s after speech ended. The preceding warm
+model-backed gratitude turn began playback in 6.350s, a 3.840s difference in
+this before/after observation. Transcription and synthesis times also differed,
+so this is hardware acceptance of the behavior rather than a controlled or
+general performance benchmark.
 
 ## 2026-09-12 — voice input gated during cold-start prewarm
 
