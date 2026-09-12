@@ -93,6 +93,24 @@ class UtteranceAssemblerTests(unittest.TestCase):
 
 
 class AudioLoopTests(unittest.TestCase):
+    def test_microphone_blocks_are_discarded_until_voice_is_ready(self) -> None:
+        state = State(ready=False)
+        loop = AudioLoop(
+            CONFIG,
+            state,
+            RecordingLog(),
+            lambda _: None,
+            transcribe=lambda _: "hey vess hello",
+        )
+
+        loop._on_audio(np.ones((8, 1), dtype=np.float32))
+        self.assertTrue(loop._blocks.empty())
+
+        with state.locked():
+            state.ready = True
+        loop._on_audio(np.ones((8, 1), dtype=np.float32))
+        self.assertEqual(loop._blocks.qsize(), 1)
+
     def test_rejection_logs_without_dispatch(self) -> None:
         dispatched: list[str] = []
         log = RecordingLog()

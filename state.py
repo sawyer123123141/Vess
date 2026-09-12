@@ -49,6 +49,7 @@ class State:
     conversation_turns: list[ConversationTurn] = field(default_factory=list)
 
     # runtime
+    ready: bool = True
     listening: bool = False
     thinking: bool = False
     speaking: bool = False
@@ -101,6 +102,7 @@ class State:
         with self.locked():
             return {
                 "runtime": {
+                    "ready": self.ready,
                     "listening": self.listening,
                     "thinking": self.thinking,
                     "speaking": self.speaking,

@@ -374,6 +374,10 @@ class AudioLoop:
         time_info: object = None,
         _status: object = None,
     ) -> None:
+        # Keep the real-time sounddevice callback non-blocking. State.ready is a
+        # single CPython boolean written atomically by the startup coordinator.
+        if not self._state.ready:
+            return
         samples = np.asarray(indata[:, 0], dtype=np.float32).copy()
         self._capture_sequence += 1
         block = CapturedAudioBlock(

@@ -15,6 +15,7 @@ class MainTests(unittest.TestCase):
         calls: list[str] = []
         runtime = SimpleNamespace(
             voice=SimpleNamespace(
+                begin_startup=lambda: calls.append("voice.begin_startup"),
                 start=lambda: calls.append("voice.start"),
                 prepare_acknowledgement=lambda: calls.append("voice.prepare"),
             ),
@@ -34,6 +35,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
+                "voice.begin_startup",
                 "voice.start",
                 "conversation.start",
                 "audio.start",
@@ -46,6 +48,10 @@ class MainTests(unittest.TestCase):
         calls: list[str] = []
         runtime = SimpleNamespace(
             voice=SimpleNamespace(
+                begin_startup=lambda: calls.append("voice.begin_startup"),
+                finish_startup=lambda **kwargs: calls.append(
+                    ("voice.finish_startup", kwargs)
+                ),
                 start=lambda: calls.append("voice.start"),
                 prepare_acknowledgement=lambda: calls.append("voice.prepare"),
             ),
@@ -61,6 +67,13 @@ class MainTests(unittest.TestCase):
         main._start_voice_runtime(runtime)
 
         self.assertNotIn("voice.prepare", calls)
+        self.assertIn(
+            (
+                "voice.finish_startup",
+                {"prewarmed": False, "reason": "transcriber_not_ready"},
+            ),
+            calls,
+        )
 
     def test_default_display_fans_frames_to_the_browser_target(self) -> None:
         build_display = getattr(main, "_build_display", None)

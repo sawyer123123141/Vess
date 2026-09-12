@@ -2,6 +2,31 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — voice input gated during cold-start prewarm
+
+The first live social-turn check confirmed that the planner fast lane worked,
+but exposed startup contention rather than a conversation-routing delay. On the
+cold `thank you` turn, planning took 0ms while the LLM took 25.982s to produce
+its first clause and speech waited 38.863s for the synthesis worker; playback
+began 70.196s after speech ended. The actual synthesis took only 1.287s. The
+same turn after startup was warm began playback in 6.350s, with a 3.003s LLM
+first clause, 0.2ms worker wait, and 2.493s synthesis. These are observations
+from one hardware session, not a general performance benchmark.
+
+Vess now enters an explicit not-ready state before its voice workers start and
+discards microphone blocks while transcription and acknowledgement prewarming
+own startup resources. The browser reports `Starting — Loading the local
+voice.` during this interval. Readiness opens only after the acknowledgement is
+cached, or in a recorded degraded state if transcription or prewarming fails,
+so startup failure cannot leave Vess permanently deaf. Diagnostics expose the
+readiness flag, startup stage, and a `voice_ready` event.
+
+Six focused startup, audio callback, voice prewarm, acknowledgement sample-rate,
+and web-status tests pass. The callback gate is a direct boolean read so the
+real-time audio callback never waits on the shared state lock. Hardware
+validation of the new startup experience remains pending, as do formal hardware
+smoke and full acceptance.
+
 ## 2026-09-12 — narrow social turns bypass turn planning
 
 Turn planning remained a structural one-to-five-second cost on simple social

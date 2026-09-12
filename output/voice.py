@@ -89,6 +89,8 @@ class VoiceOutput:
 
         self._generation_lock = threading.Lock()
         self._active_generation = 0
+        self._startup_lock = threading.Lock()
+        self._startup_pending = False
         self._thread: threading.Thread | None = None
         self._playback_thread: threading.Thread | None = None
 
@@ -119,6 +121,34 @@ class VoiceOutput:
         )
         self._playback_thread.start()
         self._thread.start()
+
+    def begin_startup(self) -> None:
+        """Gate microphone input until the acknowledgement prewarm finishes."""
+        with self._startup_lock:
+            self._startup_pending = True
+        with self._state.locked():
+            self._state.ready = False
+        self._state.update_debug(startup_stage="loading_transcription")
+
+    def finish_startup(
+        self,
+        *,
+        prewarmed: bool,
+        reason: str | None = None,
+    ) -> None:
+        """Release the startup gate once or enter an explicit degraded state."""
+        with self._startup_lock:
+            if not self._startup_pending:
+                return
+            self._startup_pending = False
+        with self._state.locked():
+            self._state.ready = True
+        stage = "ready" if prewarmed else "degraded"
+        self._state.update_debug(startup_stage=stage)
+        payload: dict[str, object] = {"prewarmed": prewarmed}
+        if reason is not None:
+            payload["reason"] = reason
+        self._state.record_debug("voice_ready", **payload)
 
     def begin_generation(self, generation_id: int) -> None:
         """Mark every older queued or prepared response as obsolete."""
@@ -153,6 +183,10 @@ class VoiceOutput:
     def prepare_acknowledgement(self, text: str = "Yeah?") -> None:
         """Cache a short acknowledgement in the synthesis worker."""
         self._acknowledgement = text
+        with self._startup_lock:
+            startup_pending = self._startup_pending
+        if startup_pending:
+            self._state.update_debug(startup_stage="loading_voice")
         self._queue.put(
             ("prepare", text, None, PerformanceCue(), NEUTRAL_VOCAL_STYLE, None)
         )
@@ -337,6 +371,7 @@ class VoiceOutput:
             self._state.record_debug("tts_complete", text=text)
 
     def _prepare(self, text: str) -> None:
+        prewarmed = False
         try:
             result = self._synthesize_text(
                 text,
@@ -346,9 +381,15 @@ class VoiceOutput:
             self._acknowledgement_audio = result.audio
             self._acknowledgement_sample_rate = result.sample_rate
             self._state.record_debug("tts_prepared", text=text)
+            prewarmed = True
         except Exception as error:
             self._event_log.append("voice_error", {"error": str(error)})
             self._state.record_debug("tts_error", error=str(error), text=text)
+        finally:
+            self.finish_startup(
+                prewarmed=prewarmed,
+                reason=None if prewarmed else "prewarm_failed",
+            )
 
     def _speak_acknowledgement(self, generation_id: int | None = None) -> None:
         if not self._reserve_ready_slot(generation_id):

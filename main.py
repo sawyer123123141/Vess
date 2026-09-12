@@ -296,6 +296,7 @@ def _expire_mood(state: State, event_log: object, now: float) -> None:
 
 def _start_voice_runtime(runtime: VoiceRuntime) -> None:
     """Load Whisper before background TTS prewarm can contend for the GPU."""
+    runtime.voice.begin_startup()
     runtime.voice.start()
     runtime.conversation.start()
     audio_started = False
@@ -306,6 +307,10 @@ def _start_voice_runtime(runtime: VoiceRuntime) -> None:
         print(f"voice input off: {error}")
     if audio_started and not runtime.audio.wait_for_transcriber(timeout_seconds=120.0):
         print("tts prewarm deferred: transcription backend was not ready")
+        runtime.voice.finish_startup(
+            prewarmed=False,
+            reason="transcriber_not_ready",
+        )
         return
     runtime.voice.prepare_acknowledgement()
 

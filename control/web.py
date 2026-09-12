@@ -92,11 +92,13 @@ _INDEX = """<!doctype html>
       const connectionLabel = frameReady && runtime ? 'Connected locally' : 'Reconnecting…';
       if (connection.textContent !== connectionLabel) connection.textContent = connectionLabel;
       const mode = !frameReady ? 'offline' : !runtime ? 'unknown'
+          : !runtime.ready ? 'starting'
           : runtime.listening ? 'listening' : runtime.thinking ? 'thinking'
           : runtime.speaking ? 'speaking' : 'idle';
       const labels = {
         offline: ['Preview unavailable', 'Trying to reconnect to Vess.'],
         unknown: ['Status unavailable', 'The face is connected. Retrying voice status.'],
+        starting: ['Starting', 'Loading the local voice.'],
         listening: ['Listening', 'Go ahead.'],
         thinking: ['Thinking', 'Putting a response together.'],
         speaking: ['Speaking', 'You can interrupt me.'],
@@ -152,7 +154,7 @@ _INDEX = """<!doctype html>
       try {
         if (document.hidden) return;
         const snapshot = JSON.parse(await (await request('/debug')).text());
-        if (!snapshot.runtime || ['listening', 'thinking', 'speaking'].some(
+        if (!snapshot.runtime || ['ready', 'listening', 'thinking', 'speaking'].some(
             name => typeof snapshot.runtime[name] !== 'boolean')) throw new Error('Invalid status');
         debug.textContent = formatDebug(snapshot);
         runtime = snapshot.runtime;

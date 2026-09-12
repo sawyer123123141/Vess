@@ -1,6 +1,7 @@
 """Serialized speech-output behavior."""
 
 import time
+import threading
 import unittest
 
 import numpy as np
@@ -22,6 +23,40 @@ CONFIG = {
 
 
 class VoiceOutputTests(unittest.TestCase):
+    def test_startup_becomes_ready_only_after_acknowledgement_prewarm(self) -> None:
+        synthesis_started = threading.Event()
+        release_synthesis = threading.Event()
+
+        def synthesize(text, performance):
+            synthesis_started.set()
+            release_synthesis.wait(timeout=1.0)
+            return SynthesisResult(np.ones(20, dtype=np.float32), 24_000)
+
+        state = State()
+        voice = VoiceOutput(
+            CONFIG,
+            state,
+            RecordingLog(),
+            engine=FakeTTSEngine(synthesize),
+            play=lambda audio, sample_rate: None,
+        )
+
+        voice.begin_startup()
+        voice.start()
+        voice.prepare_acknowledgement()
+        self.assertTrue(synthesis_started.wait(timeout=0.5))
+        self.assertFalse(state.ready)
+
+        release_synthesis.set()
+        voice.close()
+
+        self.assertTrue(state.ready)
+        self.assertEqual(state.debug_snapshot()["values"]["startup_stage"], "ready")
+        self.assertIn(
+            "voice_ready",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
     def test_enqueue_snapshots_mood_style_before_worker_synthesis(self) -> None:
         class StyleEngine:
             def __init__(self) -> None:

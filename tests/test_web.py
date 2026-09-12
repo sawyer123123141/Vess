@@ -87,7 +87,12 @@ class WebPreviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json()["runtime"],
-            {"listening": True, "thinking": True, "speaking": False},
+            {
+                "ready": True,
+                "listening": True,
+                "thinking": True,
+                "speaking": False,
+            },
         )
         self.assertEqual(response.json()["events"], [])
 
