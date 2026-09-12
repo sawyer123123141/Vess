@@ -10,6 +10,7 @@ from brain.llm import (
     OllamaClient,
     SpeechClause,
     TurnPlan,
+    _clear_emotional_self_report_mood,
     build_prompt,
     split_clauses,
 )
@@ -27,6 +28,21 @@ PERFORMANCES = {
 
 
 class LlmTests(unittest.TestCase):
+    def test_clear_emotional_self_report_requires_an_unambiguous_whole_utterance(self) -> None:
+        cases = {
+            "I'm really happy!": "happy",
+            "I feel pretty awful": "sad",
+            "I am very frustrated": "annoyed",
+            "I'm curious": "curious",
+            "I'm not doing great": None,
+            "I'm happy, search for Ada Lovelace": None,
+            "Great, now it broke": None,
+        }
+
+        for request, expected in cases.items():
+            with self.subTest(request=request):
+                self.assertEqual(_clear_emotional_self_report_mood(request), expected)
+
     def test_conversation_error_records_the_failed_generation(self) -> None:
         class BrokenClient(FakeClient):
             def stream(self, prompt, config):
@@ -722,6 +738,83 @@ class LlmTests(unittest.TestCase):
             client.plan_requests,
             ["Give me the short answer: why is the sky blue?"],
         )
+
+    def test_clear_emotional_self_report_skips_turn_planning(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+                self.prompt = ""
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                self.prompt = prompt
+                return ["[[vess:playful]] That's wonderful to hear!"]
+
+        state = State()
+        voice = RecordingVoice()
+        client = CountingClient()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {
+                "neutral": {},
+                "happy": {"decay": 300},
+                "sad": {"decay": 600},
+                "annoyed": {"decay": 400},
+                "curious": {"decay": 180},
+            },
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("I'm doing great")
+        worker.close()
+
+        self.assertEqual(client.plan_requests, [])
+        self.assertEqual(state.mood, "happy")
+        self.assertIn("Mood: happy", client.prompt)
+        skipped = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "turn_plan_skipped"
+        )
+        self.assertEqual(skipped["reason"], "clear_emotional_self_report")
+        self.assertEqual(skipped["mood"], "happy")
+        self.assertEqual(state.debug_snapshot()["values"]["turn_plan_ms"], 0.0)
+
+    def test_negated_emotional_self_report_still_uses_turn_planning(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        state = State()
+        voice = RecordingVoice()
+        client = CountingClient()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "happy": {}, "annoyed": {"decay": 400}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("I'm not doing great")
+        worker.close()
+
+        self.assertEqual(client.plan_requests, ["I'm not doing great"])
 
     def test_current_utterance_mood_reaches_prompt_and_voice_before_reply(self) -> None:
         state = State()

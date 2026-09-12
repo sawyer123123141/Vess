@@ -89,6 +89,43 @@ _SHORT_REPLY_FOLLOWUPS = frozenset({
     "keep it short",
     "answer briefly",
 })
+_CLEAR_EMOTIONAL_SELF_REPORTS = (
+    (
+        "happy",
+        frozenset({
+            "amazing",
+            "doing great",
+            "excited",
+            "fantastic",
+            "great",
+            "happy",
+            "wonderful",
+        }),
+    ),
+    (
+        "sad",
+        frozenset({
+            "awful",
+            "down",
+            "heartbroken",
+            "miserable",
+            "sad",
+            "terrible",
+            "upset",
+        }),
+    ),
+    (
+        "annoyed",
+        frozenset({
+            "angry",
+            "annoyed",
+            "frustrated",
+            "irritated",
+            "mad",
+        }),
+    ),
+    ("curious", frozenset({"curious"})),
+)
 
 
 @dataclass(frozen=True)
@@ -772,6 +809,11 @@ class ConversationWorker:
 
             plan = self._short_reply_followup_plan(generation_id, user_request)
             if plan is None:
+                plan = self._clear_emotional_self_report_plan(
+                    generation_id,
+                    user_request,
+                )
+            if plan is None:
                 plan = self._plan_turn(generation_id, user_request)
             if not self._is_latest(generation_id):
                 self._state.record_debug(
@@ -1000,6 +1042,23 @@ class ConversationWorker:
             "turn_plan_skipped",
             generation_id=generation_id,
             reason="short_reply_after_interruption",
+            mood=mood,
+        )
+        return TurnPlan(mood, False, None)
+
+    def _clear_emotional_self_report_plan(
+        self,
+        generation_id: int,
+        user_request: str,
+    ) -> TurnPlan | None:
+        mood = _clear_emotional_self_report_mood(user_request)
+        if mood is None or mood not in self._moods:
+            return None
+        self._state.update_debug(turn_plan_ms=0.0)
+        self._state.record_debug(
+            "turn_plan_skipped",
+            generation_id=generation_id,
+            reason="clear_emotional_self_report",
             mood=mood,
         )
         return TurnPlan(mood, False, None)
@@ -1815,6 +1874,40 @@ def _is_short_reply_followup(text: str) -> bool:
     while words and words[0] in {"actually", "stop", "and", "please"}:
         words.pop(0)
     return " ".join(words) in _SHORT_REPLY_FOLLOWUPS
+
+
+def _clear_emotional_self_report_mood(text: str) -> str | None:
+    normalized = _request_key(text)
+    prefixes = (
+        "i am feeling ",
+        "i m feeling ",
+        "i am ",
+        "i m ",
+        "i feel ",
+    )
+    feeling = next(
+        (
+            normalized[len(prefix):]
+            for prefix in prefixes
+            if normalized.startswith(prefix)
+        ),
+        None,
+    )
+    if feeling is None:
+        return None
+
+    words = feeling.split()
+    while words and words[0] in {"honestly", "pretty", "really", "so", "very"}:
+        words.pop(0)
+    feeling = " ".join(words)
+    return next(
+        (
+            mood
+            for mood, phrases in _CLEAR_EMOTIONAL_SELF_REPORTS
+            if feeling in phrases
+        ),
+        None,
+    )
 
 
 def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:
