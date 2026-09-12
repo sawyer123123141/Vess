@@ -29,6 +29,18 @@ from 5.730s to 3.984s. The generated second sentence, `I hope your day is as
 sunny as your smile`, is also evidence that canned conversational phrasing
 still needs attention. Subjective face and voice acceptance was not reported.
 
+Clear emotional self-reports now also request exactly one grounded sentence,
+with no simile, pep talk, or automatic question. Delivery independently stops
+after the first complete sentence if the model ignores that instruction. The
+owner's restarted retry said only `Good to hear!`, selected a thoughtful
+performance over the happy persistent mood, and was subjectively accepted as
+sounding really good. Playback began 5.014s after speech ended; transcription
+took 1.569s, response generation took 1.594s, and first TTS synthesis took
+1.378s. This is one additional live observation rather than a controlled
+benchmark, but it confirms the intended one-sentence behavior and removes the
+previously observed canned second sentence. The focused regression set remains
+178/178.
+
 ## 2026-09-11 — explicit short answers receive a spoken-word budget
 
 The accepted interruption retry answered correctly, but its approximately
