@@ -645,26 +645,15 @@ class AudioLoop:
                 self._transcriber_ready.set()
                 return
             load_finished = time.perf_counter()
-            warmup_ms = round(
-                max(float(getattr(self._transcribe, "warmup_ms", 0.0)), 0.0),
-                1,
-            )
-            warmup_error = getattr(self._transcribe, "warmup_error", None)
-            total_load_ms = max((load_finished - load_started) * 1000.0, 0.0)
             settings = self._config.get("whisper", {})
             payload = {
                 "whisper_model": str(settings.get("model", "small")),
                 "whisper_device": str(settings.get("device", "cpu")),
                 "whisper_compute_type": str(settings.get("compute_type", "int8")),
                 "whisper_device_index": int(settings.get("device_index", 0)),
-                "whisper_load_ms": round(max(total_load_ms - warmup_ms, 0.0), 1),
-                "whisper_warmup_ms": warmup_ms,
+                "whisper_load_ms": round((load_finished - load_started) * 1000.0, 1),
             }
             self._state.update_debug(**payload)
-            if warmup_error:
-                error_payload = {"error": str(warmup_error)}
-                self._event_log.append("whisper_warmup_failed", error_payload)
-                self._state.record_debug("whisper_warmup_failed", **error_payload)
             self._state.record_debug("whisper_ready", **payload)
             self._transcriber_ready.set()
 
@@ -910,25 +899,5 @@ def _make_transcriber(config: dict[str, Any]) -> Callable[[np.ndarray], str]:
             hotwords=wake_hotwords,
         )
         return " ".join(segment.text.strip() for segment in segments).strip()
-
-    warmup_ms = 0.0
-    warmup_error: str | None = None
-    if str(settings.get("device", "cpu")).strip().lower() == "cuda":
-        warmup_started = time.perf_counter()
-        try:
-            warmup_segments, _ = model.transcribe(
-                np.zeros(16_000, dtype=np.float32),
-                language=settings.get("language", "en"),
-                beam_size=1,
-                condition_on_previous_text=False,
-                vad_filter=False,
-            )
-            for _ in warmup_segments:
-                pass
-            warmup_ms = (time.perf_counter() - warmup_started) * 1000.0
-        except Exception as error:
-            warmup_error = str(error)
-    transcribe.warmup_ms = warmup_ms  # type: ignore[attr-defined]
-    transcribe.warmup_error = warmup_error  # type: ignore[attr-defined]
 
     return transcribe
