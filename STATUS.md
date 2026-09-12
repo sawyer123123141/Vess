@@ -53,6 +53,17 @@ and gate release, while also confirming that startup itself remains far too
 slow under the observed resource load. User-facing visual feedback still needs
 confirmation. Formal hardware smoke and full acceptance remain pending.
 
+A follow-up restart isolated the effect of competing game workloads. The
+immediately preceding launch with Roblox/Minecraft activity took about 129s
+from process start to `voice_ready`; its reported Whisper load was 11.169s and
+the interval from `whisper_ready` to voice prewarm completion was 102.579s.
+After Minecraft was closed and a lingering Roblox process was stopped, GPU use
+before Vess was 1985/8192MiB. Whisper loaded in 7.885s, voice prewarming then
+took 39.357s, and the process reached ready about 55.5s after launch. This
+single comparison shows that external GPU pressure greatly amplified the
+observed delay, while the remaining clean cold-start time still warrants later
+work. Vess was left running and ready.
+
 ## 2026-09-12 — narrow social turns bypass turn planning
 
 Turn planning remained a structural one-to-five-second cost on simple social
