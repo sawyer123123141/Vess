@@ -714,7 +714,11 @@ class TranscriberTests(unittest.TestCase):
                         return SimpleNamespace()
                     if name == "faster_whisper":
                         imports.append(name)
-                        return SimpleNamespace(WhisperModel=lambda *a, **k: SimpleNamespace())
+                        return SimpleNamespace(
+                            WhisperModel=lambda *a, **k: SimpleNamespace(
+                                transcribe=lambda *a, **k: ([], None)
+                            )
+                        )
                     return original_import(name, *args, **kwargs)
                 config = {"whisper": {"device": device}, "voice": {"engine": engine}}
                 with patch.object(sys, "platform", platform), patch("builtins.__import__", side_effect=track_import):
