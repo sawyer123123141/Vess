@@ -177,6 +177,9 @@ _SIMPLE_SOCIAL_TURNS = (
 _SOCIAL_REFLEX_RESPONSES = {
     "gratitude": "You're welcome!",
 }
+_SOCIAL_REFLEX_REQUESTS = {
+    "exactly right": ("acknowledgement", "Good."),
+}
 
 
 @dataclass(frozen=True)
@@ -1175,8 +1178,12 @@ class ConversationWorker:
         user_request: str,
         llm_started_at: float,
     ) -> bool:
-        category = _simple_social_turn_category(user_request)
-        response = _SOCIAL_REFLEX_RESPONSES.get(category or "")
+        specific = _SOCIAL_REFLEX_REQUESTS.get(_request_key(user_request))
+        if specific is None:
+            category = _simple_social_turn_category(user_request)
+            response = _SOCIAL_REFLEX_RESPONSES.get(category or "")
+        else:
+            category, response = specific
         if response is None:
             return False
         plan = self._simple_social_turn_plan(generation_id, user_request)

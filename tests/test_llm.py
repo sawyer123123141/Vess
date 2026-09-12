@@ -902,6 +902,38 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(reflex["category"], "gratitude")
         self.assertIn("llm_complete", [event["event"] for event in events])
 
+    def test_exact_confirmation_uses_short_local_reply_without_repeating_context(self) -> None:
+        class RejectingClient(FakeClient):
+            def plan_turn(self, *args, **kwargs):
+                raise AssertionError("confirmation should not call the planner")
+
+            def stream(self, *args, **kwargs):
+                raise AssertionError("confirmation should not call response generation")
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            RejectingClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("exactly right")
+        worker.close()
+
+        self.assertEqual(voice.clauses, [("Good.", "neutral")])
+        reflex = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "social_reflex_answered"
+        )
+        self.assertEqual(reflex["category"], "acknowledgement")
+
     def test_social_words_do_not_bypass_planning_for_other_intents(self) -> None:
         class CountingClient(FakeClient):
             def __init__(self) -> None:

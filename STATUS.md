@@ -2,7 +2,7 @@
 
 Update this at the end of every session. Newest at the top.
 
-## 2026-09-12 — exact gratitude handled as a local reflex
+## 2026-09-12 — exact social replies handled as local reflexes
 
 The accepted reply `You're welcome!` no longer needs a planner or response-model
 call when the entire request is `thank you`, `thanks`, or `appreciate it`.
@@ -10,6 +10,13 @@ Memory and appearance commands still run first. Mixed requests and gratitude
 during a pending command clarification stay on the normal planning path. The
 reflex preserves the current mood and continues through the ordinary expressive
 voice, delivery-receipt, interruption, and conversation-memory pipeline.
+
+The exact confirmation `exactly right` now follows the same bounded path and
+answers only `Good.`. This prevents the previously observed behavior where Vess
+treated the confirmation as a new prompt and repeated its Ada Lovelace
+explanation. Other acknowledgements remain model-backed because a silent face
+reaction was judged potentially ambiguous. Mixed confirmation requests and
+pending command context are unchanged.
 
 Diagnostics retain the existing `simple_social_turn` planning-skip event and
 add `social_reflex_answered`. Five focused tests cover model bypass, mood
@@ -24,6 +31,9 @@ model-backed gratitude turn began playback in 6.350s, a 3.840s difference in
 this before/after observation. Transcription and synthesis times also differed,
 so this is hardware acceptance of the behavior rather than a controlled or
 general performance benchmark.
+
+After the confirmation addition, the focused conversation module passes 45/45.
+Live hardware validation of `exactly right` remains pending.
 
 ## 2026-09-12 — voice input gated during cold-start prewarm
 
