@@ -5,6 +5,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from brain.commands import CommandRegistry
 from brain.llm import (
     ConversationWorker,
     OllamaClient,
@@ -820,6 +821,136 @@ class LlmTests(unittest.TestCase):
         worker.close()
 
         self.assertEqual(client.plan_requests, ["I'm not doing great"])
+
+    def test_clear_social_turns_skip_planning_and_preserve_current_mood(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        cases = (
+            "hello",
+            "thanks",
+            "sounds good",
+            "how are you feeling?",
+        )
+        for request in cases:
+            with self.subTest(request=request):
+                state = State()
+                state.mood = "sad"
+                voice = RecordingVoice()
+                client = CountingClient()
+                worker = ConversationWorker(
+                    {"personas": {"friendly": "Warm."}},
+                    {"neutral": {}, "sad": {"decay": 600}},
+                    state,
+                    RecordingLog(),
+                    client,
+                    voice,
+                    performances=PERFORMANCES,
+                )
+
+                worker.start()
+                worker.submit(request)
+                worker.close()
+
+                self.assertEqual(client.plan_requests, [])
+                self.assertEqual(state.mood, "sad")
+                skipped = next(
+                    event
+                    for event in state.debug_snapshot()["events"]
+                    if event["event"] == "turn_plan_skipped"
+                )
+                self.assertEqual(skipped["reason"], "simple_social_turn")
+                self.assertEqual(state.debug_snapshot()["values"]["turn_plan_ms"], 0.0)
+
+    def test_social_words_do_not_bypass_planning_for_other_intents(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        cases = (
+            "Who is Ada Lovelace?",
+            "Thanks, search for Ada Lovelace.",
+            "How are you, and what time is it?",
+            "Sounds good, but make your eyes chartreuse.",
+        )
+        for request in cases:
+            with self.subTest(request=request):
+                state = State()
+                voice = RecordingVoice()
+                client = CountingClient()
+                worker = ConversationWorker(
+                    {"personas": {"friendly": "Warm."}},
+                    {"neutral": {}, "annoyed": {"decay": 400}},
+                    state,
+                    RecordingLog(),
+                    client,
+                    voice,
+                    performances=PERFORMANCES,
+                )
+
+                worker.start()
+                worker.submit(request)
+                worker.close()
+
+                self.assertEqual(client.plan_requests, [request])
+                self.assertNotIn(
+                    "turn_plan_skipped",
+                    [event["event"] for event in state.debug_snapshot()["events"]],
+                )
+
+    def test_social_acknowledgement_does_not_bypass_pending_tool_context(self) -> None:
+        class CountingClient(FakeClient):
+            def __init__(self) -> None:
+                self.plan_requests: list[str] = []
+
+            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+                self.plan_requests.append(transcript)
+                return super().plan_turn(transcript, turns, mood_names, catalog, config)
+
+        config = {
+            "personas": {"friendly": "Warm."},
+            "commands": {"colors": {"blue": [10, 20, 30]}},
+        }
+        state = State()
+        append_conversation_turn(
+            state,
+            "Make your eyes chartreuse.",
+            "I didn't catch the setting clearly. Try saying the appearance and value again.",
+            timestamp=time.time(),
+            max_age_seconds=600.0,
+            max_turns=8,
+        )
+        client = CountingClient()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            config,
+            {"neutral": {}, "annoyed": {"decay": 400}},
+            state,
+            RecordingLog(),
+            client,
+            voice,
+            performances=PERFORMANCES,
+            command_registry=CommandRegistry(config, state),
+        )
+
+        worker.start()
+        worker.submit("okay")
+        worker.close()
+
+        self.assertEqual(client.plan_requests, ["okay"])
+        self.assertNotIn(
+            "turn_plan_skipped",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
 
     def test_current_utterance_mood_reaches_prompt_and_voice_before_reply(self) -> None:
         state = State()

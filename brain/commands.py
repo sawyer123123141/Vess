@@ -223,6 +223,24 @@ class CommandRegistry:
             verb_index is not None or bool(_APPEARANCE_WORDS.intersection(tokens))
         )
 
+    def has_pending_context(self, turns: Any) -> bool:
+        """Return whether recent dialogue is still waiting for a tool argument."""
+        recent = list(turns)
+        if not recent:
+            return False
+        assistant_tokens = set(
+            _tokens(str(getattr(recent[-1], "assistant", "")))
+        )
+        if {
+            "setting",
+            "appearance",
+            "value",
+        }.issubset(assistant_tokens):
+            return True
+        return "clarify" in assistant_tokens and bool(
+            _APPEARANCE_WORDS.intersection(assistant_tokens)
+        )
+
     def _match_color(
         self,
         tokens: list[str],

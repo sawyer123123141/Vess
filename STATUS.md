@@ -2,6 +2,26 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — narrow social turns bypass turn planning
+
+Turn planning remained a structural one-to-five-second cost on simple social
+turns where no tool or mood classification was needed. A bounded social fast
+lane now recognizes only complete greetings, gratitude, acknowledgements, and
+personal check-ins such as `hello`, `thanks`, `sounds good`, and `how are you
+feeling?`. These turns retain Vess's current mood, continue through normal
+response generation and expressive delivery, and record the skip reason and
+social category in diagnostics.
+
+Memory commands, direct memory answers, explicit commands, and contextual
+corrections still run before this fast lane. Mixed requests, factual questions,
+possible actions, and any turn following a pending appearance clarification
+continue through the validated planner. Regression cases cover the observed Ada
+lookup shape, social wording combined with search or appearance actions, and a
+bare acknowledgement while a tool value is still pending. The expanded focused
+conversation, command, memory, interruption, and delivery set passes 180/180.
+No end-to-end speed improvement is claimed until the new path is observed on
+the owner's hardware. Formal hardware smoke and full acceptance remain pending.
+
 ## 2026-09-12 — ineffective first-transcription warm-up removed
 
 Read-only aggregation of persisted latency rows across ten sessions confirmed a

@@ -126,6 +126,54 @@ _CLEAR_EMOTIONAL_SELF_REPORTS = (
     ),
     ("curious", frozenset({"curious"})),
 )
+_SIMPLE_SOCIAL_TURNS = (
+    (
+        "greeting",
+        frozenset({
+            "good afternoon",
+            "good evening",
+            "good morning",
+            "hello",
+            "hello there",
+            "hey",
+            "hey there",
+            "hi",
+        }),
+    ),
+    (
+        "gratitude",
+        frozenset({
+            "appreciate it",
+            "thank you",
+            "thanks",
+        }),
+    ),
+    (
+        "acknowledgement",
+        frozenset({
+            "alright",
+            "cool",
+            "exactly right",
+            "got it",
+            "nice",
+            "ok",
+            "okay",
+            "sounds good",
+            "that works",
+        }),
+    ),
+    (
+        "check_in",
+        frozenset({
+            "how are you",
+            "how are you doing",
+            "how are you feeling",
+            "how is your day",
+            "how's your day",
+            "what are you up to",
+        }),
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -820,6 +868,11 @@ class ConversationWorker:
                     user_request,
                 )
             if plan is None:
+                plan = self._simple_social_turn_plan(
+                    generation_id,
+                    user_request,
+                )
+            if plan is None:
                 plan = self._plan_turn(generation_id, user_request)
             if not self._is_latest(generation_id):
                 self._state.record_debug(
@@ -1072,6 +1125,39 @@ class ConversationWorker:
             mood=mood,
         )
         return TurnPlan(mood, False, None)
+
+    def _simple_social_turn_plan(
+        self,
+        generation_id: int,
+        user_request: str,
+    ) -> TurnPlan | None:
+        category = _simple_social_turn_category(user_request)
+        if category is None or self._has_pending_command_context():
+            return None
+        with self._state.locked():
+            mood = self._state.mood if self._state.mood in self._moods else "neutral"
+        self._state.update_debug(turn_plan_ms=0.0)
+        self._state.record_debug(
+            "turn_plan_skipped",
+            generation_id=generation_id,
+            reason="simple_social_turn",
+            category=category,
+            mood=mood,
+        )
+        return TurnPlan(mood, False, None)
+
+    def _has_pending_command_context(self) -> bool:
+        registry = self._command_registry
+        checker = getattr(registry, "has_pending_context", None)
+        if not callable(checker):
+            return False
+        max_age_seconds, max_turns = _memory_limits(self._config)
+        turns = recent_conversation_turns(
+            self._state,
+            max_age_seconds=max_age_seconds,
+            max_turns=max_turns,
+        )
+        return bool(checker(turns))
 
     def _try_explicit_command(
         self,
@@ -1918,6 +2004,15 @@ def _clear_emotional_self_report_mood(text: str) -> str | None:
         ),
         None,
     )
+
+
+def _simple_social_turn_category(text: str) -> str | None:
+    normalized = " ".join(text.casefold().replace("’", "'").split())
+    normalized = normalized.rstrip(".!?").strip()
+    for category, phrases in _SIMPLE_SOCIAL_TURNS:
+        if normalized in phrases:
+            return category
+    return None
 
 
 def _memory_limits(config: dict[str, Any]) -> tuple[float, int]:
