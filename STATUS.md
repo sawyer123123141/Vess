@@ -2,6 +2,22 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — exact gratitude handled as a local reflex
+
+The accepted reply `You're welcome!` no longer needs a planner or response-model
+call when the entire request is `thank you`, `thanks`, or `appreciate it`.
+Memory and appearance commands still run first. Mixed requests and gratitude
+during a pending command clarification stay on the normal planning path. The
+reflex preserves the current mood and continues through the ordinary expressive
+voice, delivery-receipt, interruption, and conversation-memory pipeline.
+
+Diagnostics retain the existing `simple_social_turn` planning-skip event and
+add `social_reflex_answered`. Five focused tests cover model bypass, mood
+preservation, mixed intent, pending command context, and physical-delivery
+accounting. All five pass. Based on the preceding warm live trace, this removes
+a 3.003s model wait from that exact gratitude case; hardware validation of the
+new path is still pending, so no general latency improvement is claimed.
+
 ## 2026-09-12 — voice input gated during cold-start prewarm
 
 The first live social-turn check confirmed that the planner fast lane worked,
@@ -23,9 +39,12 @@ readiness flag, startup stage, and a `voice_ready` event.
 
 Six focused startup, audio callback, voice prewarm, acknowledgement sample-rate,
 and web-status tests pass. The callback gate is a direct boolean read so the
-real-time audio callback never waits on the shared state lock. Hardware
-validation of the new startup experience remains pending, as do formal hardware
-smoke and full acceptance.
+real-time audio callback never waits on the shared state lock. A live cold start
+then remained gated through a 96.789s transcription load and a further 215.569s
+voice prewarm before recording `voice_ready`; this validates stage progression
+and gate release, while also confirming that startup itself remains far too
+slow under the observed resource load. User-facing visual feedback still needs
+confirmation. Formal hardware smoke and full acceptance remain pending.
 
 ## 2026-09-12 — narrow social turns bypass turn planning
 

@@ -867,6 +867,41 @@ class LlmTests(unittest.TestCase):
                 self.assertEqual(skipped["reason"], "simple_social_turn")
                 self.assertEqual(state.debug_snapshot()["values"]["turn_plan_ms"], 0.0)
 
+    def test_exact_gratitude_uses_local_reflex_without_calling_the_model(self) -> None:
+        class RejectingClient(FakeClient):
+            def plan_turn(self, *args, **kwargs):
+                self.fail("gratitude should not call the planner")
+
+            def stream(self, *args, **kwargs):
+                self.fail("gratitude should not call response generation")
+
+            @staticmethod
+            def fail(message: str) -> None:
+                raise AssertionError(message)
+
+        state = State(mood="happy")
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "happy": {"decay": 300}},
+            state,
+            RecordingLog(),
+            RejectingClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("thank you")
+        worker.close()
+
+        self.assertEqual(state.mood, "happy")
+        self.assertEqual(voice.clauses, [("You're welcome!", "neutral")])
+        events = state.debug_snapshot()["events"]
+        reflex = next(event for event in events if event["event"] == "social_reflex_answered")
+        self.assertEqual(reflex["category"], "gratitude")
+        self.assertIn("llm_complete", [event["event"] for event in events])
+
     def test_social_words_do_not_bypass_planning_for_other_intents(self) -> None:
         class CountingClient(FakeClient):
             def __init__(self) -> None:
@@ -907,7 +942,7 @@ class LlmTests(unittest.TestCase):
                     [event["event"] for event in state.debug_snapshot()["events"]],
                 )
 
-    def test_social_acknowledgement_does_not_bypass_pending_tool_context(self) -> None:
+    def test_social_gratitude_does_not_bypass_pending_tool_context(self) -> None:
         class CountingClient(FakeClient):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
@@ -943,10 +978,10 @@ class LlmTests(unittest.TestCase):
         )
 
         worker.start()
-        worker.submit("okay")
+        worker.submit("thanks")
         worker.close()
 
-        self.assertEqual(client.plan_requests, ["okay"])
+        self.assertEqual(client.plan_requests, ["thanks"])
         self.assertNotIn(
             "turn_plan_skipped",
             [event["event"] for event in state.debug_snapshot()["events"]],

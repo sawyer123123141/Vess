@@ -174,6 +174,9 @@ _SIMPLE_SOCIAL_TURNS = (
         }),
     ),
 )
+_SOCIAL_REFLEX_RESPONSES = {
+    "gratitude": "You're welcome!",
+}
 
 
 @dataclass(frozen=True)
@@ -861,6 +864,13 @@ class ConversationWorker:
             ):
                 return
 
+            if self._try_social_reflex(
+                generation_id,
+                user_request,
+                llm_started_at,
+            ):
+                return
+
             plan = self._short_reply_followup_plan(generation_id, user_request)
             if plan is None:
                 plan = self._clear_emotional_self_report_plan(
@@ -1158,6 +1168,38 @@ class ConversationWorker:
             max_turns=max_turns,
         )
         return bool(checker(turns))
+
+    def _try_social_reflex(
+        self,
+        generation_id: int,
+        user_request: str,
+        llm_started_at: float,
+    ) -> bool:
+        category = _simple_social_turn_category(user_request)
+        response = _SOCIAL_REFLEX_RESPONSES.get(category or "")
+        if response is None:
+            return False
+        plan = self._simple_social_turn_plan(generation_id, user_request)
+        if plan is None:
+            return False
+        if not self._is_latest(generation_id):
+            self._state.record_debug(
+                "stale_response_cancelled",
+                generation_id=generation_id,
+            )
+            return True
+        self._apply_planned_mood(plan.mood, generation_id)
+        self._state.record_debug(
+            "social_reflex_answered",
+            generation_id=generation_id,
+            category=category,
+        )
+        self._deliver_local_response(
+            generation_id,
+            response,
+            llm_started_at,
+        )
+        return True
 
     def _try_explicit_command(
         self,
