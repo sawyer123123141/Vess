@@ -2,6 +2,33 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-11 — clear emotional self-reports bypass turn planning
+
+A live reply to `I'm doing great` spent the full 5.017s planner timeout before
+falling back to neutral. The response text was positive, but Vess's persistent
+face and voice mood remained neutral. The downstream response generation took
+only about 0.644s after the timeout, so the planner caused both most of the
+avoidable language delay and the visibly incorrect mood.
+
+Complete, unambiguous first-person emotional self-reports now select a bounded
+local mood before response generation. The vocabulary covers clear happy, sad,
+annoyed, and curious statements. Negated statements, mixed statements, and
+utterances containing additional intent remain on the normal planner path;
+explicit and contextual commands still run first. Accepted local decisions
+record `turn_plan_skipped` with reason `clear_emotional_self_report` and expose
+0.0ms planning time. The established focused conversation, command, memory,
+interruption, and delivery regression set passes 178/178.
+
+The owner's live retry accepted the intended path. `I'm doing great` skipped
+planning, changed the persistent mood from neutral to happy, and generated a
+playful first clause. Playback began 8.789s after speech ended, compared with
+12.166s in the preceding matching trace, a 3.377s reduction in this one
+before/after observation. This is not a controlled benchmark: transcription
+varied upward from 0.773s to 2.912s while first TTS synthesis varied downward
+from 5.730s to 3.984s. The generated second sentence, `I hope your day is as
+sunny as your smile`, is also evidence that canned conversational phrasing
+still needs attention. Subjective face and voice acceptance was not reported.
+
 ## 2026-09-11 — explicit short answers receive a spoken-word budget
 
 The accepted interruption retry answered correctly, but its approximately
