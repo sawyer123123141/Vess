@@ -2,6 +2,31 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — ineffective first-transcription warm-up removed
+
+Read-only aggregation of persisted latency rows across ten sessions confirmed a
+repeatable cold-turn transcription gap. First valid transcriptions had a 2.307s
+median and 1.300 median real-time factor; the eighteen later turns had a 0.337s
+median and 0.217 median real-time factor. Median utterance duration differed by
+only 0.390s, so input length did not explain most of the gap.
+
+A bounded experiment ran one second of silent audio through Faster Whisper on
+CUDA before reporting `whisper_ready`, with separate load and warm-up telemetry
+and fail-safe behavior if warm-up failed. It passed an expanded 183-test focused
+set. Hardware results did not support keeping it: warm-up cost 0.443s on one
+restart and 1.895s on the next, but the first real transcription still took
+1.937s at 1.602 RTF. The same session's second real transcription took 0.433s at
+0.292 RTF. TTS and Ollama load after the early warm-up, and there is currently no
+coordinated final warm point after all GPU models are resident. This ordering is
+a plausible explanation, not a proven cause.
+
+The ineffective warm-up and its extra startup cost were removed. The expanded
+focused regression set passes 182/182 after removal. Any future attempt should
+coordinate model preloading and warm Whisper last, then prove a first-turn
+improvement on hardware before being retained. The accepted grounded happy
+reply remained one sentence and the owner again reported that it sounded good.
+Formal hardware smoke and full acceptance remain pending.
+
 ## 2026-09-11 — clear emotional self-reports bypass turn planning
 
 A live reply to `I'm doing great` spent the full 5.017s planner timeout before
