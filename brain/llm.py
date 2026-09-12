@@ -303,6 +303,12 @@ def build_prompt(
             "Use no more than 12 spoken words. Give only the answer; do not "
             "preface or restate the request."
         )
+    elif _clear_emotional_self_report_mood(request) is not None:
+        sections.append(
+            "Current response constraint: Reply in exactly one grounded sentence. "
+            "Acknowledge the update directly; do not add a simile, pep talk, or "
+            "automatic question."
+        )
     sections.append(f"Current request:\n{request}")
     return "\n\n".join(sections)
 
@@ -895,10 +901,14 @@ class ConversationWorker:
             with self._state.locked():
                 annoyed_barge_in = annoyed_barge_in and self._state.mood == "annoyed"
             first_clause = True
+            single_sentence = (
+                _requests_short_reply(user_request)
+                or _clear_emotional_self_report_mood(user_request) is not None
+            )
             for clause in split_clauses(
                 self._client.stream(prompt, self._config),
                 self._performances,
-                max_sentences=1 if _requests_short_reply(user_request) else None,
+                max_sentences=1 if single_sentence else None,
             ):
                 if not self._is_latest(generation_id):
                     self._state.record_debug(

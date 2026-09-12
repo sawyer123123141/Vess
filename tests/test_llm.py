@@ -751,7 +751,10 @@ class LlmTests(unittest.TestCase):
 
             def stream(self, prompt: str, config: dict) -> list[str]:
                 self.prompt = prompt
-                return ["[[vess:playful]] That's wonderful to hear!"]
+                return [
+                    "[[vess:playful]] Glad to hear that! "
+                    "[[vess:neutral]] I hope your day is as sunny as your smile."
+                ]
 
         state = State()
         voice = RecordingVoice()
@@ -779,6 +782,8 @@ class LlmTests(unittest.TestCase):
         self.assertEqual(client.plan_requests, [])
         self.assertEqual(state.mood, "happy")
         self.assertIn("Mood: happy", client.prompt)
+        self.assertIn("one grounded sentence", client.prompt)
+        self.assertEqual(voice.clauses, [("Glad to hear that!", "playful")])
         skipped = next(
             event
             for event in state.debug_snapshot()["events"]
