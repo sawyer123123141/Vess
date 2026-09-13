@@ -295,7 +295,7 @@ class LlmTests(unittest.TestCase):
             ],
         )
 
-    def test_soft_split_inherits_cue_until_strong_boundary(self) -> None:
+    def test_untagged_sentences_inherit_latest_cue_across_boundaries(self) -> None:
         long_prefix = "A" * 70
         long_middle = "B" * 70
         clauses = list(
@@ -309,7 +309,7 @@ class LlmTests(unittest.TestCase):
 
         self.assertEqual(clauses[0].performance.expression, "playful")
         self.assertEqual(clauses[1].performance.expression, "playful")
-        self.assertEqual(clauses[-1].performance, PerformanceCue())
+        self.assertEqual(clauses[-1].performance.expression, "playful")
 
     def test_optional_event_is_validated_and_limited_per_response(self) -> None:
         clauses = list(split_clauses([
@@ -348,6 +348,20 @@ class LlmTests(unittest.TestCase):
         ))
         self.assertEqual(clauses[0].performance.event, "chuckle")
         self.assertTrue(all(clause.performance.event is None for clause in clauses[1:]))
+
+    def test_inherited_expression_does_not_repeat_event_across_sentences(self) -> None:
+        clauses = list(split_clauses(
+            ["[[vess:amused|chuckle]] That's good. Still funny."],
+            PERFORMANCES,
+        ))
+
+        self.assertEqual(
+            clauses,
+            [
+                SpeechClause("That's good.", PerformanceCue("amused", 0.5, "chuckle")),
+                SpeechClause("Still funny.", PerformanceCue("amused", 0.5)),
+            ],
+        )
 
     def test_prompt_puts_grounded_identity_and_history_before_current_request(self) -> None:
         config = {
@@ -400,6 +414,10 @@ class LlmTests(unittest.TestCase):
         self.assertIn("Use contractions and direct, specific phrasing", prompt)
         self.assertIn("Do not add empty enthusiasm", prompt)
         self.assertIn("at most one optional event", prompt)
+        self.assertIn(
+            "Keep the same delivery across consecutive sentences unless the emotional meaning clearly changes",
+            prompt,
+        )
         self.assertIn("[[vess:amused|chuckle]]", prompt)
         self.assertIn("Mood: sad", prompt)
 

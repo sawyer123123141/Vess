@@ -320,7 +320,10 @@ def build_prompt(
         sections.append(
             "Response format: Prefix every sentence with exactly one tag from:\n"
             f"{tags}.\n"
-            "Choose how that sentence should be delivered. You may use at most one optional "
+            "Choose how that sentence should be delivered. Keep the same delivery across "
+            "consecutive sentences unless the emotional meaning clearly changes. "
+            "Do not reset to neutral only because a new sentence starts. "
+            "You may use at most one optional "
             "event in the whole response, only when it fits the sentence. The event plays "
             "after that sentence, so use one only when that ending would sound natural. "
             "Do not use one for a greeting, consolation, or disagreement."
@@ -393,7 +396,11 @@ def split_clauses(
             pending += chunk
             while True:
                 if needs_cue:
-                    parsed = _consume_performance_prefix(pending, definitions)
+                    parsed = _consume_performance_prefix(
+                        pending,
+                        definitions,
+                        current_cue,
+                    )
                     if parsed is None:
                         break
                     pending, current_cue = parsed
@@ -421,7 +428,6 @@ def split_clauses(
                     sentences += 1
                     if max_sentences is not None and sentences >= max_sentences:
                         return
-                    current_cue = PerformanceCue()
                     needs_cue = True
     finally:
         close = getattr(iterator, "close", None)
@@ -429,7 +435,11 @@ def split_clauses(
             close()
 
     if needs_cue:
-        pending, current_cue = _finish_performance_prefix(pending, definitions)
+        pending, current_cue = _finish_performance_prefix(
+            pending,
+            definitions,
+            current_cue,
+        )
     clean_pending = _clean_spoken_text(pending)
     if clean_pending:
         if current_cue.event is not None and event_used:
@@ -476,6 +486,7 @@ def _clean_spoken_text(text: str) -> str:
 def _consume_performance_prefix(
     text: str,
     definitions: dict[str, dict[str, object]],
+    inherited_cue: PerformanceCue,
 ) -> tuple[str, PerformanceCue] | None:
     """Consume one complete reserved marker, or wait if a marker is fragmented."""
     stripped = text.lstrip()
@@ -495,12 +506,13 @@ def _consume_performance_prefix(
         remaining = stripped[closing + 2 :].lstrip()
         return remaining, cue_for_label(label, definitions, event or None)
 
-    return stripped, PerformanceCue()
+    return stripped, inherited_cue
 
 
 def _finish_performance_prefix(
     text: str,
     definitions: dict[str, dict[str, object]],
+    inherited_cue: PerformanceCue,
 ) -> tuple[str, PerformanceCue]:
     """Finish end-of-stream marker handling without ever speaking reserved metadata."""
     stripped = text.lstrip()
@@ -521,7 +533,7 @@ def _finish_performance_prefix(
         parts = stripped.split(None, 1)
         return (parts[1] if len(parts) == 2 else ""), PerformanceCue()
 
-    return stripped, PerformanceCue()
+    return stripped, inherited_cue
 
 
 class OllamaClient:

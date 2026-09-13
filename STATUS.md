@@ -2,6 +2,22 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — expression continuity across a full reply
+
+An expressive delivery cue now carries into later untagged sentences instead
+of resetting to neutral at every full stop. A later explicit cue still changes
+the delivery, and an unknown reserved cue still falls back to neutral. One-shot
+voice events such as a sigh or chuckle are removed after their first clause, so
+the expression can continue without replaying the sound.
+
+The response prompt now also tells the model to keep the same delivery across
+consecutive sentences unless their emotional meaning clearly changes. This
+reduces unnecessary explicit neutral tags while preserving real changes in
+tone. The focused conversation module passes 49/49, including cue inheritance,
+explicit overrides, neutral fallback, and one-shot event coverage. Hardware
+voice and face acceptance remains pending; no subjective improvement is claimed
+until the owner hears and sees a multi-sentence reply.
+
 ## 2026-09-12 — trailing customer-service filler suppressed
 
 Vess now drops three exact stock closers when they appear only at the end of an
