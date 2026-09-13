@@ -33,7 +33,10 @@ so this is hardware acceptance of the behavior rather than a controlled or
 general performance benchmark.
 
 After the confirmation addition, the focused conversation module passes 45/45.
-Live hardware validation of `exactly right` remains pending.
+The owner's live `exactly right` retry recorded `social_reflex_answered`, kept
+planning at 0ms, prepared the local clause in 0.7ms, synthesized it in 0.567s,
+and began playback 2.083s after speech ended. The reply was exactly `Good.`;
+hardware behavior is accepted without generalizing this single latency sample.
 
 ## 2026-09-12 — voice input gated during cold-start prewarm
 
