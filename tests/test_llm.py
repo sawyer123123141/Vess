@@ -934,6 +934,111 @@ class LlmTests(unittest.TestCase):
         )
         self.assertEqual(reflex["category"], "acknowledgement")
 
+    def test_trailing_customer_service_filler_is_not_spoken(self) -> None:
+        class FillerClient(FakeClient):
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                return [
+                    "[[vess:thoughtful]] The atmosphere scatters blue light. "
+                    "[[vess:neutral]] Let me know if you need anything else."
+                ]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            FillerClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("Why is the sky blue?")
+        worker.close()
+
+        self.assertEqual(
+            voice.clauses,
+            [("The atmosphere scatters blue light.", "thoughtful")],
+        )
+        suppressed = next(
+            event
+            for event in state.debug_snapshot()["events"]
+            if event["event"] == "stock_closer_suppressed"
+        )
+        self.assertEqual(
+            suppressed["text"],
+            "Let me know if you need anything else.",
+        )
+
+    def test_customer_service_phrase_is_kept_when_it_is_the_only_reply(self) -> None:
+        class FillerOnlyClient(FakeClient):
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                return ["Let me know if you need anything else."]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            FillerOnlyClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("What should you say?")
+        worker.close()
+
+        self.assertEqual(
+            voice.clauses,
+            [("Let me know if you need anything else.", "neutral")],
+        )
+        self.assertNotIn(
+            "stock_closer_suppressed",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_customer_service_phrase_is_kept_when_more_content_follows(self) -> None:
+        class MiddleFillerClient(FakeClient):
+            def stream(self, prompt: str, config: dict) -> list[str]:
+                return [
+                    "First answer. Let me know if you need anything else. "
+                    "Here is one more detail."
+                ]
+
+        state = State()
+        voice = RecordingVoice()
+        worker = ConversationWorker(
+            {},
+            {"neutral": {}},
+            state,
+            RecordingLog(),
+            MiddleFillerClient(),
+            voice,
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("Tell me two things.")
+        worker.close()
+
+        self.assertEqual(
+            voice.clauses,
+            [
+                ("First answer.", "neutral"),
+                ("Let me know if you need anything else.", "neutral"),
+                ("Here is one more detail.", "neutral"),
+            ],
+        )
+        self.assertNotIn(
+            "stock_closer_suppressed",
+            [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
     def test_social_words_do_not_bypass_planning_for_other_intents(self) -> None:
         class CountingClient(FakeClient):
             def __init__(self) -> None:

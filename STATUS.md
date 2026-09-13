@@ -2,6 +2,24 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-09-12 — trailing customer-service filler suppressed
+
+Vess now drops three exact stock closers when they appear only at the end of an
+otherwise substantive model response: `Let me know if you need anything else`,
+`How can I help`, and `Is there anything else you need`. Punctuation and case do
+not affect the exact phrase match. The substantive answer continues streaming
+without delay; only a possible closer is held until the next clause establishes
+whether it is truly trailing.
+
+The guard keeps a matching phrase when it is the entire response or when real
+content follows it, so it cannot silently erase the only answer or a sentence
+used in the middle of a response. Suppression records a
+`stock_closer_suppressed` diagnostic event. The focused conversation module
+passes 48/48, including the three boundary cases. Avoided speech synthesis is an
+expected benefit; no hardware latency improvement is claimed until the guard is
+observed during a live response. Formal hardware smoke and full acceptance
+remain pending.
+
 ## 2026-09-12 — exact social replies handled as local reflexes
 
 The accepted reply `You're welcome!` no longer needs a planner or response-model

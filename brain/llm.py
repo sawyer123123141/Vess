@@ -63,6 +63,11 @@ _MEMORY_NOT_STORED = "I couldn't find a safe, lasting fact to remember."
 _MEMORY_NOT_FOUND = "I couldn't find a matching memory to forget."
 _MEMORY_AMBIGUOUS = "I found more than one related memory. Be more specific about what to forget."
 _MEMORY_RECALL_AMBIGUOUS = "I have more than one related memory. Ask about a specific one."
+_STOCK_CLOSERS = frozenset({
+    "how can i help",
+    "is there anything else you need",
+    "let me know if you need anything else",
+})
 _SILENT_COMMAND_PHRASES = (
     "stop talking",
     "do not say anything",
@@ -430,6 +435,37 @@ def split_clauses(
         if current_cue.event is not None and event_used:
             current_cue = replace(current_cue, event=None)
         yield SpeechClause(clean_pending, current_cue)
+
+
+def _without_trailing_stock_closers(
+    clauses: Iterable[SpeechClause],
+    *,
+    on_suppressed: Callable[[SpeechClause], None] | None = None,
+) -> Iterator[SpeechClause]:
+    """Drop exact stock closers only when substantive speech precedes them."""
+    held: list[SpeechClause] = []
+    substantive_seen = False
+    iterator = iter(clauses)
+    try:
+        for clause in iterator:
+            if _request_key(clause.text) in _STOCK_CLOSERS:
+                held.append(clause)
+                continue
+            yield from held
+            held.clear()
+            yield clause
+            substantive_seen = True
+    finally:
+        close = getattr(iterator, "close", None)
+        if close is not None:
+            close()
+
+    if not substantive_seen:
+        yield from held
+        return
+    if on_suppressed is not None:
+        for clause in held:
+            on_suppressed(clause)
 
 
 def _clean_spoken_text(text: str) -> str:
@@ -971,10 +1007,18 @@ class ConversationWorker:
                 _requests_short_reply(user_request)
                 or _clear_emotional_self_report_mood(user_request) is not None
             )
-            for clause in split_clauses(
+            clauses = split_clauses(
                 self._client.stream(prompt, self._config),
                 self._performances,
                 max_sentences=1 if single_sentence else None,
+            )
+            for clause in _without_trailing_stock_closers(
+                clauses,
+                on_suppressed=lambda suppressed: self._state.record_debug(
+                    "stock_closer_suppressed",
+                    generation_id=generation_id,
+                    text=suppressed.text,
+                ),
             ):
                 if not self._is_latest(generation_id):
                     self._state.record_debug(
