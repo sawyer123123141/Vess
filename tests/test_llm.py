@@ -12,6 +12,7 @@ from brain.llm import (
     SpeechClause,
     TurnPlan,
     _clear_emotional_self_report_mood,
+    _decode_turn_plan,
     build_prompt,
     split_clauses,
 )
@@ -1325,6 +1326,94 @@ class LlmTests(unittest.TestCase):
         self.assertIn(
             "non_english_clause_rejected",
             [event["event"] for event in state.debug_snapshot()["events"]],
+        )
+
+    def test_planner_object_without_mood_keeps_current_mood(self) -> None:
+        plan = _decode_turn_plan({"tool_intent": False}, {"neutral", "sad"}, "sad")
+
+        self.assertEqual(plan, TurnPlan("sad", False, None))
+
+    def test_planner_object_with_mood_overrides_current_mood(self) -> None:
+        plan = _decode_turn_plan(
+            {"mood": "sad", "tool_intent": False},
+            {"neutral", "sad"},
+            "neutral",
+        )
+
+        self.assertEqual(plan, TurnPlan("sad", False, None))
+
+    def test_planner_object_in_full_legacy_shape_still_decodes(self) -> None:
+        plan = _decode_turn_plan(
+            {"mood": "neutral", "tool_intent": False, "tool_call": None},
+            {"neutral", "sad"},
+            "sad",
+        )
+
+        self.assertEqual(plan, TurnPlan("neutral", False, None))
+
+    def test_planner_tool_call_without_mood_decodes(self) -> None:
+        plan = _decode_turn_plan(
+            {
+                "tool_intent": True,
+                "tool_call": {
+                    "name": "set_color_hex",
+                    "arguments": {"hex": "#40E0D0"},
+                },
+            },
+            {"neutral"},
+            "neutral",
+        )
+
+        self.assertEqual(plan.mood, "neutral")
+        self.assertTrue(plan.tool_intent)
+        self.assertEqual(plan.tool_call["name"], "set_color_hex")
+
+    def test_planner_object_without_tool_intent_is_rejected(self) -> None:
+        self.assertIsNone(
+            _decode_turn_plan({"mood": "neutral"}, {"neutral"}, "neutral")
+        )
+
+    def test_planner_object_with_unknown_key_is_rejected(self) -> None:
+        self.assertIsNone(
+            _decode_turn_plan(
+                {"tool_intent": False, "notes": "hello"},
+                {"neutral"},
+                "neutral",
+            )
+        )
+
+    def test_planner_unrecognized_mood_is_rejected(self) -> None:
+        self.assertIsNone(
+            _decode_turn_plan(
+                {"mood": "elated", "tool_intent": False},
+                {"neutral"},
+                "neutral",
+            )
+        )
+
+    def test_planner_tolerates_a_current_mood_no_longer_configured(self) -> None:
+        # A hand-edited moods.json can retire a mood that is still live in
+        # State. Python supplied this value, so it is carried rather than
+        # failing the turn; _apply_planned_mood ignores unknown names.
+        plan = _decode_turn_plan({"tool_intent": False}, {"neutral"}, "retired_mood")
+
+        self.assertEqual(plan, TurnPlan("retired_mood", False, None))
+
+    def test_planner_tool_intent_false_with_tool_call_is_rejected(self) -> None:
+        self.assertIsNone(
+            _decode_turn_plan(
+                {
+                    "tool_intent": False,
+                    "tool_call": {"name": "set_color_hex", "arguments": {}},
+                },
+                {"neutral"},
+                "neutral",
+            )
+        )
+
+    def test_planner_tool_intent_true_without_tool_call_is_rejected(self) -> None:
+        self.assertIsNone(
+            _decode_turn_plan({"tool_intent": True}, {"neutral"}, "neutral")
         )
 
 

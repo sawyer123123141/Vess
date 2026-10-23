@@ -200,22 +200,34 @@ class TurnPlan:
     tool_call: dict[str, object] | None
 
 
-def _decode_turn_plan(value: object, mood_names: set[str]) -> TurnPlan | None:
-    if not isinstance(value, dict) or set(value) != {
+def _decode_turn_plan(
+    value: object,
+    mood_names: set[str],
+    current_mood: str,
+) -> TurnPlan | None:
+    # An omitted mood means "keep the current mood", which is the common case
+    # and is why the planner no longer spends tokens restating it. An omitted
+    # tool_call is only meaningful when tool_intent is false.
+    if not isinstance(value, dict):
+        return None
+    if "tool_intent" not in value or not set(value) <= {
         "mood",
         "tool_intent",
         "tool_call",
     }:
         return None
-    mood = value.get("mood")
     tool_intent = value.get("tool_intent")
     tool_call = value.get("tool_call")
-    if (
-        not isinstance(mood, str)
-        or mood not in mood_names
-        or type(tool_intent) is not bool
-    ):
+    if type(tool_intent) is not bool:
         return None
+    if "mood" in value:
+        mood = value["mood"]
+        if not isinstance(mood, str) or mood not in mood_names:
+            return None
+    else:
+        # Python supplied this one, so it is carried without validation;
+        # _apply_planned_mood ignores a name that moods.json no longer has.
+        mood = current_mood
     if not tool_intent and tool_call is not None:
         return None
     if tool_intent and (
@@ -576,6 +588,8 @@ class OllamaClient:
         mood_names: set[str],
         catalog: dict[str, object],
         config: dict[str, Any],
+        *,
+        current_mood: str = "",
     ) -> TurnPlan | None:
         """Choose the turn mood and at most one proposed registered tool."""
         history = _planner_history(turns)
@@ -614,7 +628,7 @@ class OllamaClient:
             decoded = json.loads(str(body.get("response", "")))
         except (json.JSONDecodeError, TypeError):
             return None
-        return _decode_turn_plan(decoded, mood_names)
+        return _decode_turn_plan(decoded, mood_names, current_mood)
 
     def extract_facts(
         self,
