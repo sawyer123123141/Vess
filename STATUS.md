@@ -2,6 +2,133 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-10-22 — planner stops restating an unchanged mood
+
+The blocking turn planner no longer spends tokens saying that nothing
+happened. Its prompt states the current mood and asks for a mood field only
+when the turn's emotional meaning should change it, with a worked example of
+the ordinary reply. `_decode_turn_plan` accepts an omitted `mood`, resolving it
+to the mood already in `State`, and an omitted `tool_call` when `tool_intent`
+is false. The previous full shape still decodes, so a model that ignores the
+instruction degrades to former behavior rather than failing every turn.
+
+Mood stays where it was: decided before the reply, so it still reaches the
+response prompt and the TTS style on the turn that caused it.
+`tests/test_llm.py:1145` and `:1190` pass unmodified.
+
+Measured with `tools/measure_planner.py`, three warm runs each, same machine
+and model, before and after:
+
+| request | before | after |
+|---|---|---|
+| `what are you looking at` | 611.8ms / 20 tok | 148.1ms / 7 tok |
+| `how has your day been` | 624.7ms / 20 tok | 161.8ms / 7 tok |
+| `turn your eyes orange` | 1202.2ms / 35 tok | 570.8ms / 28 tok |
+| `that was really frustrating...` | not measured | 388.0ms / 16 tok |
+
+That is 463.7ms, 462.9ms, and 631.4ms off the planner, against a predicted
+260-390ms. The prediction was low because tool turns also stopped restating
+mood, and because the ordinary reply came out at 7 tokens rather than the
+estimated 10. Mood was left out on every ordinary turn across every run and
+still changed to `annoyed` on every emotional turn, returning
+`{"tool_intent": false, "mood": "annoyed"}` 3/3.
+
+Two intermediate attempts are the reason the prompt and the cap read as they
+do, and both were caught by measurement rather than by tests. Without the
+worked example the model dropped `tool_intent` entirely and produced a
+two-token object that was correctly rejected, so only 1 of 3 ordinary turns
+planned at all. With the cap at 48 tokens, tool calls hit the limit exactly and
+were being truncated. The cap is now 64; the longest observed legitimate plan
+is 28 tokens.
+
+A latent bug was fixed alongside it. The fallback at `brain/llm.py:957`
+constructed `TurnPlan("neutral", False, None)`, so a planner timeout or a
+rejected plan silently reset a mood the conversation had established. It now
+falls back to the mood already in `State`, with tests for both the timeout and
+the rejection path.
+
+Planned telemetry distinguishing an omitted mood from a restated one was cut.
+`turn_plan_ms` already separates them without new plumbing — roughly 150ms when
+mood is omitted against roughly 390ms when it is not — and the measurement tool
+reports the distinction directly for tuning.
+
+Suite is 563 tests with one pre-existing failure,
+`test_repository_barge_in_config_is_dormant_and_complete`, which asserts
+repository config defaults against the owner's uncommitted local
+`config.json`. Unrelated to this work.
+
+Still pending: a live-run `turn_plan_ms` comparison, since Ollama serializes
+per model and a saving that reappears as queue delay is not a saving; and one
+owner acceptance run — an ordinary spoken exchange plus one deliberate
+interruption, confirming mood still changes visibly and audibly on the turn
+that caused it and that the barge-in sigh still fires. No perceived
+responsiveness improvement is claimed until that run.
+
+## 2026-10-22 — planner measured as the dominant pre-response cost
+
+Work resumed after six weeks. No code changed in this session. The session
+measured where conversational latency actually goes and produced
+`docs/superpowers/specs/2026-10-22-planner-latency-design.md`.
+
+Measurements were taken against the installed `qwen2.5:7b` through the local
+Ollama HTTP API on the target machine, using the planner prompt built from the
+real `CommandRegistry.catalog()` and `moods.json`. Warm planner calls cost
+729.5ms, 626.2ms, and 1014.1ms wall for `what are you looking at`, `how has
+your day been`, and `turn your eyes orange`. Prefill was 368-371 tokens in
+40.2-48.0ms in every case; output was 25 tokens for the two non-tool turns and
+35 tokens for the tool turn. Warm response generation in the same session
+measured 742.2-2210.7ms wall at 386 prompt tokens and 23-45 output tokens.
+
+Generation runs at roughly 35-40 tok/s at realistic prompt length, against
+47-53 tok/s measured on a 56-token prompt. Prefill is not a bottleneck and the
+KV cache is not being thrashed: alternating planner and response prompt shapes
+left prefill at 38.7-89.4ms, with one 237.2ms outlier. That hypothesis was
+tested and is false.
+
+Essentially all planner cost is output-token generation. The planner emits
+`{"mood": "neutral", "tool_intent": false, "tool_call": null}` — 25 tokens —
+on every ordinary conversational turn, and it blocks response generation. This
+accounts for most of the previously recorded 1360.6ms to first clause.
+`turn_plan_ms` at `brain/llm.py:1133` already measures it on live runs.
+
+Two corrections to earlier records. The `3%` GPU utilization figure in
+`CLAUDE.md` is an at-rest sample and does not describe load: sustained
+generation measured median 95%, mean 89.6%, max 96% utilization. And VRAM with
+only the desktop and `qwen2.5:7b` resident measured 7507MiB of 8192MiB, which
+is consistent with the recorded 7854MiB full-stack figure. VRAM remains the
+binding hardware constraint; compute is not idle during a turn.
+
+Cold figures from this session are recorded as unrepresentative and were
+excluded from the analysis: one cold model load measured 53822.5ms, and the
+first call on an unseen prompt shape measured 4098.4ms.
+
+The owner's local `config.json` experiment (CUDA Whisper `int8_float16`,
+Chatterbox Turbo, barge-in enabled) remains uncommitted and is not promoted to
+a default by this session. One test currently fails because it asserts config
+defaults against that local file, so 545-green is not the baseline in that
+working tree.
+
+One thing this session got wrong and then corrected, recorded so it is not
+proposed again. `PLAN.md` says mood is classified after each exchange, and the
+first draft of the design treated the pre-reply ordering in the code as drift
+to be undone. It is not drift. `output/voice.py:169` reads `state.mood` at
+enqueue time and resolves the TTS style from the per-mood `voice` block that
+every entry in `moods.json` carries, and `brain/llm.py:1016` gates the barge-in
+sigh on the current turn's mood being annoyed. Moving mood after the exchange
+would have synthesized every turn in the previous turn's voice and silently
+killed the sigh. `tests/test_llm.py:1145` and `:1190` encode the pre-reply
+ordering as intended, and `STATUS.md:997` records the owner observing it work.
+`PLAN.md` is the older document and should be amended to describe current
+behavior.
+
+The accepted design instead keeps mood on the pre-response planner call and
+makes the planner omit the mood key unless the mood should change, taking the
+common non-tool output from 25 tokens to roughly 10 — about 390ms — with no
+intended behavior change. A latent bug was found alongside it: the planner
+fallback at `brain/llm.py:957` constructs `TurnPlan("neutral", False, None)`,
+so a planner timeout currently resets mood to neutral rather than leaving it
+alone.
+
 ## 2026-09-12 — expression continuity across a full reply
 
 An expressive delivery cue now carries into later untagged sentences instead
