@@ -1,0 +1,17 @@
+{
+  "idle": {
+    "medium": 1055.2,
+    "short": 564.9,
+    "skeptical": 1111.1
+  },
+  "whisper_cpu": {
+    "medium": 1553.1,
+    "short": 807.5,
+    "skeptical": 1716.5
+  },
+  "whisper_cuda": {
+    "medium": 3833.4,
+    "short": 1521.0,
+    "skeptical": 3314.5
+  }
+}
