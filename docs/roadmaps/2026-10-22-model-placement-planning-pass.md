@@ -94,6 +94,69 @@ attempt at the same comparison recorded 0 passes because qwen had been
 unloaded and never finished cold-loading inside the window; its numbers mean
 nothing and are discarded.
 
+## Resolved: it is capacity, and near the ceiling it stalls pathologically
+
+`tools/contention_probe.py --llm --runs 4`, idle and LLM-busy synthesis
+**interleaved** within one process so drift cannot be read as an effect, four
+samples per cell, qwen resident and warm throughout:
+
+| condition | short | medium | skeptical |
+|---|---|---|---|
+| idle | 1360.8 (1135.2-1685.7) | 1719.1 (1628.8-3436.5) | 2309.2 (2038.4-4987.9) |
+| LLM generating | 2405.7 (1127.4-**3449546.2**) | 4788.5 (3413.7-10976.5) | 3940.3 (3718.0-4087.5) |
+
+VRAM sampled per round: **7913, 7962, 7917, 7933 MiB** of 8192. Between 230 and
+279 MiB free.
+
+Three things follow, and the third is the important one.
+
+**Concurrent LLM generation costs 1.8-2.8x.** Interleaving removes drift as an
+explanation, so this pairing is real, and it is the pairing that was active
+during the live turn: `llm_complete` arrived while clause one was still
+synthesizing.
+
+**Residency alone also costs about 2x.** Idle synthesis here measured
+1360.8 / 1719.1 / 2309.2 with qwen resident, against 564.9 / 1055.2 / 1111.1
+measured with qwen unloaded. That agrees with the inline probe recorded above
+and disagrees with the `benchmark_tts.py` table. Two of three readings now say
+residency is expensive. The `benchmark_tts.py` result is the outlier and should
+not be trusted over the other two.
+
+**At 97% VRAM occupancy, synthesis can stall for an hour.** One `short`
+synthesis under concurrent generation measured **3449546.2ms** — 57 minutes for
+`Sure.` — which is why the probe exceeded a ten-minute budget. `medium` also
+reached 10976.5ms against a 1628.8ms idle floor. This is not a slowdown
+distribution; it is the non-graceful degradation `CLAUDE.md` warns about:
+
+> overflowing that drops throughput ~30x with no graceful degradation
+
+So the 2026-09-02 interpretation was right after all. The constraint is
+**capacity**, and concurrent compute is how capacity pressure becomes visible:
+with 230-279 MiB free, two models wanting working memory at once produces
+allocation thrash rather than a queue. The 2026-10-22 claim earlier in this
+document that "VRAM occupancy alone costs nothing" is withdrawn.
+
+This also explains why the planner change returned nothing live. 450ms removed
+from a stage whose variance is measured in seconds is invisible.
+
+### Consequences for the candidates
+
+Candidate 1 (Whisper to CPU) now looks better than its own measurement
+suggested: it frees VRAM *and* removes a concurrent GPU consumer. Candidate 3
+(7B to 3B) moves from speculative to the leading change, because freeing
+roughly 2.7GB is the only option that takes the system away from the ceiling
+rather than rearranging work at it. Candidate 4 (serializing barge-in against
+synthesis) is withdrawn entirely: `perception/interruption.py` is numpy peak
+detection on the CPU, and `perception/audio.py:446` only reaches Whisper once a
+candidate interruption is accepted, so barge-in contributes no GPU work during
+ordinary speech and was not active during the measured turn.
+
+### Tool note
+
+`contention_probe.py` has no per-synthesis timeout, which is how one cell
+absorbed 57 minutes. It needs one before the next pass, with the stall recorded
+as a result rather than swallowed into a median.
+
 ## What a controlled experiment needs
 
 The inconsistency above is a measurement-design failure, and the next pass
