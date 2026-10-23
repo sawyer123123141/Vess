@@ -48,6 +48,7 @@ class TurnPlanningTests(unittest.TestCase):
             {"neutral", "annoyed"},
             CATALOG,
             CONFIG,
+            current_mood="neutral",
         )
 
         self.assertEqual(
@@ -91,7 +92,7 @@ class TurnPlanningTests(unittest.TestCase):
             )
         ]
 
-        client.plan_turn("Actually, red.", turns, {"neutral"}, CATALOG, CONFIG)
+        client.plan_turn("Actually, red.", turns, {"neutral"}, CATALOG, CONFIG, current_mood="neutral")
 
         prompt = json.loads(requests[0][0].data)["prompt"]
         self.assertIn("Vess (interrupted): I can do", prompt)
@@ -110,6 +111,7 @@ class TurnPlanningTests(unittest.TestCase):
                 {"neutral", "annoyed"},
                 {},
                 CONFIG,
+                current_mood="neutral",
             ),
             TurnPlan("annoyed", False, None),
         )
@@ -136,7 +138,7 @@ class TurnPlanningTests(unittest.TestCase):
             with self.subTest(response=response):
                 client, _ = recording_client(response)
                 self.assertIsNone(
-                    client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG)
+                    client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG, current_mood="neutral")
                 )
 
     def test_planner_malformed_json_fails_closed(self) -> None:
@@ -147,7 +149,7 @@ class TurnPlanningTests(unittest.TestCase):
         )
 
         self.assertIsNone(
-            client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG)
+            client.plan_turn("hello", [], {"neutral"}, CATALOG, CONFIG, current_mood="neutral")
         )
 
     def test_planner_does_not_validate_command_authority(self) -> None:
@@ -162,7 +164,7 @@ class TurnPlanningTests(unittest.TestCase):
         client, _ = recording_client(plan)
 
         self.assertEqual(
-            client.plan_turn("do it", [], {"neutral"}, CATALOG, CONFIG),
+            client.plan_turn("do it", [], {"neutral"}, CATALOG, CONFIG, current_mood="neutral"),
             TurnPlan(
                 "neutral",
                 True,

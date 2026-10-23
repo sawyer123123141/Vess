@@ -33,6 +33,9 @@ STANDARD_REQUESTS: tuple[tuple[str, str], ...] = (
     ("conversational", "what are you looking at"),
     ("conversational_long", "how has your day been"),
     ("tool", "turn your eyes orange"),
+    # The planner is told to leave mood out unless it should change, so a
+    # clearly emotional turn is the one that proves it still can change it.
+    ("mood_change", "that was really frustrating and I am sick of it"),
 )
 
 
@@ -70,15 +73,25 @@ def measure_one(
     mood_names: set[str],
     catalog: dict[str, object],
     config: dict[str, Any],
+    current_mood: str,
 ) -> dict[str, object]:
     """Run one planner call and return its timing and token accounting."""
     started_at = time.perf_counter()
-    plan = client.plan_turn(transcript, [], mood_names, catalog, config)
+    plan = client.plan_turn(
+        transcript,
+        [],
+        mood_names,
+        catalog,
+        config,
+        current_mood=current_mood,
+    )
     wall_ms = (time.perf_counter() - started_at) * 1000.0
     body = opener.last_body
+    raw = body.get("response") or ""
     return {
         "transcript": transcript,
         "wall_ms": round(wall_ms, 1),
+        "restated_mood": '"mood"' in raw,
         "prompt_tokens": body.get("prompt_eval_count"),
         "prefill_ms": round(body.get("prompt_eval_duration", 0) / 1e6, 1),
         "output_tokens": body.get("eval_count"),
@@ -102,13 +115,21 @@ def run_measurement(repeat: int) -> list[dict[str, object]]:
 
     # A cold load and the first call on an unseen prompt shape are both an
     # order of magnitude slower than steady state and would swamp the result.
-    client.plan_turn("hello", [], mood_names, catalog, config)
+    client.plan_turn(
+        "hello", [], mood_names, catalog, config, current_mood=state.mood
+    )
 
     rows: list[dict[str, object]] = []
     for label, transcript in STANDARD_REQUESTS:
         for index in range(repeat):
             row = measure_one(
-                client, opener, transcript, mood_names, catalog, config
+                client,
+                opener,
+                transcript,
+                mood_names,
+                catalog,
+                config,
+                state.mood,
             )
             row["label"] = label
             row["index"] = index
@@ -124,10 +145,12 @@ def _print_summary(rows: list[dict[str, object]]) -> None:
         walls = [float(row["wall_ms"]) for row in matching]
         tokens = [row["output_tokens"] for row in matching]
         accepted = sum(1 for row in matching if row["accepted"])
+        restated = sum(1 for row in matching if row["restated_mood"])
         print(
             f"{label:20} median {statistics.median(walls):7.1f}ms  "
             f"min {min(walls):7.1f}ms  max {max(walls):7.1f}ms  "
-            f"output {tokens}  accepted {accepted}/{len(matching)}"
+            f"output {tokens}  accepted {accepted}/{len(matching)}  "
+            f"restated mood {restated}/{len(matching)}"
         )
 
 

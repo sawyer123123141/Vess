@@ -52,6 +52,7 @@ _MIN_COMMA_CLAUSE_CHARS = 60
 _FIRST_CLAUSE_COMMA_MIN_CHARS = 40
 _FIRST_CLAUSE_COMMA_MAX_CHARS = 60
 _PERFORMANCE_PREFIX = "[[vess:"
+_PLANNER_NUM_PREDICT = 64
 _STRONG_BOUNDARIES = ".!?\n"
 _INTERRUPTED_HISTORY_WARNING = (
     "Vess had started another clause but was interrupted; do not assume the user heard all of it."
@@ -589,13 +590,18 @@ class OllamaClient:
         catalog: dict[str, object],
         config: dict[str, Any],
         *,
-        current_mood: str = "",
+        current_mood: str,
     ) -> TurnPlan | None:
-        """Choose the turn mood and at most one proposed registered tool."""
+        """Choose at most one proposed registered tool, and mood only if it changes."""
         history = _planner_history(turns)
         prompt = (
-            "Plan this Vess turn. Return JSON only, with exactly mood, tool_intent, "
-            "and tool_call. Choose mood from: "
+            "Plan this Vess turn. Return JSON only. tool_intent is required in "
+            'every reply. For an ordinary turn return exactly {"tool_intent": '
+            "false} and nothing more. "
+            f"The current mood is {current_mood}. Add a mood field only when "
+            "this turn's emotional meaning should change it; leaving it out "
+            "keeps the current mood, which is the usual case. Leave out "
+            "tool_call when tool_intent is false. Valid moods: "
             + ", ".join(sorted(mood_names))
             + ". Use tool_intent true only when the user is asking Vess to perform "
             "an available action, including a correction to a recent action request. "
@@ -606,8 +612,8 @@ class OllamaClient:
             "expects a tool argument, correct an obvious phonetic transcription to a "
             "valid catalog value; for example, after an eye-color correction, "
             "'No, Orin' can mean orange. Never repair ordinary conversation this way. "
-            "When false, tool_call must be null. When true, tool_call must contain "
-            "exactly name and arguments. Never invent a command.\n"
+            "When true, tool_call must contain exactly name and arguments. "
+            "Never invent a command.\n"
             f"Available catalog: {json.dumps(catalog, sort_keys=True)}\n"
             f"Recent delivered conversation:\n{history or '(none)'}\n"
             f"Current request:\n{transcript}"
@@ -616,6 +622,13 @@ class OllamaClient:
         payload["format"] = "json"
         payload["options"]["temperature"] = 0.0
         payload["options"]["seed"] = 0
+        # The longest legitimate plan is a tool call, measured at 35 tokens.
+        # The response budget would let a confused planner ramble on the
+        # critical path instead.
+        payload["options"]["num_predict"] = min(
+            int(payload["options"].get("num_predict", _PLANNER_NUM_PREDICT)),
+            _PLANNER_NUM_PREDICT,
+        )
         timeout = _bounded_planner_timeout(config)
         response = self._open(payload, timeout=timeout)
         try:

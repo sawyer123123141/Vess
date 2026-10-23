@@ -1492,6 +1492,76 @@ class LlmTests(unittest.TestCase):
 
         self.assertEqual(seen, ["annoyed"])
 
+    @staticmethod
+    def _planner_client(response_text: str):
+        """Return a client plus the payloads it sent, without a live Ollama."""
+        payloads: list[dict] = []
+
+        class PlannerBody:
+            def read(self) -> bytes:
+                return json.dumps({"response": response_text}).encode("utf-8")
+
+            def close(self) -> None:
+                pass
+
+        def opener(request, timeout=None):
+            payloads.append(json.loads(request.data.decode("utf-8")))
+            return PlannerBody()
+
+        return OllamaClient(opener=opener), payloads
+
+    def test_planner_prompt_states_the_current_mood(self) -> None:
+        client, payloads = self._planner_client('{"tool_intent": false}')
+
+        client.plan_turn(
+            "ordinary question",
+            [],
+            {"neutral", "annoyed"},
+            {},
+            {},
+            current_mood="annoyed",
+        )
+
+        prompt = payloads[0]["prompt"]
+        self.assertIn("The current mood is annoyed", prompt)
+        # The worked example is what actually keeps a 7B emitting tool_intent
+        # while leaving mood out; a measured run without it was rejected.
+        self.assertIn('{"tool_intent": false}', prompt)
+
+    def test_planner_payload_caps_output_tokens(self) -> None:
+        client, payloads = self._planner_client('{"tool_intent": false}')
+
+        client.plan_turn(
+            "ordinary question",
+            [],
+            {"neutral"},
+            {},
+            {"llm": {"num_predict": 80}},
+            current_mood="neutral",
+        )
+
+        self.assertLess(payloads[0]["options"]["num_predict"], 80)
+
+    def test_planner_mood_absent_from_response_keeps_current_mood(self) -> None:
+        client, _ = self._planner_client('{"tool_intent": false}')
+
+        plan = client.plan_turn(
+            "ordinary question",
+            [],
+            {"neutral", "annoyed"},
+            {},
+            {},
+            current_mood="annoyed",
+        )
+
+        self.assertEqual(plan, TurnPlan("annoyed", False, None))
+
+    def test_planner_requires_the_current_mood_to_be_supplied(self) -> None:
+        client, _ = self._planner_client('{"tool_intent": false}')
+
+        with self.assertRaises(TypeError):
+            client.plan_turn("ordinary question", [], {"neutral"}, {}, {})
+
 
 class FakeResponse:
     def __init__(self, lines: list[bytes]) -> None:
