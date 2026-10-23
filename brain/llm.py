@@ -964,7 +964,9 @@ class ConversationWorker:
                         reason="plan_unavailable",
                     )
                     return
-                plan = TurnPlan("neutral", False, None)
+                # Falling back to a literal mood would let a planner timeout
+                # silently reset a mood the conversation had established.
+                plan = TurnPlan(self._current_mood(), False, None)
                 self._state.record_debug(
                     "turn_plan_fallback",
                     generation_id=generation_id,
@@ -1130,6 +1132,7 @@ class ConversationWorker:
                 set(self._moods),
                 catalog,
                 self._config,
+                current_mood=self._current_mood(),
             )
         except Exception as error:
             duration_ms = round(
@@ -1967,6 +1970,10 @@ class ConversationWorker:
     def _is_latest(self, generation_id: int) -> bool:
         with self._request_lock:
             return generation_id == self._latest_generation
+
+    def _current_mood(self) -> str:
+        with self._state.locked():
+            return self._state.mood
 
     def _apply_planned_mood(self, mood: str, generation_id: int) -> None:
         if mood not in self._moods:

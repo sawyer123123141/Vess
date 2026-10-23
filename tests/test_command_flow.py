@@ -318,7 +318,7 @@ class RecordingClient:
         self.plan_requests = []
         self.stream_requests = 0
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         self.plan_requests.append(
             (transcript, list(turns), set(mood_names), dict(catalog))
         )
@@ -337,7 +337,7 @@ class BlockingPlannerClient:
         self.release_plan = threading.Event()
         self.stream_requests = 0
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         if transcript == "I said turquoise.":
             self.plan_started.set()
             self.release_plan.wait(timeout=1.0)

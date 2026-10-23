@@ -591,7 +591,7 @@ class ConversationClient:
         self.plan_calls = 0
         self.stream_calls = 0
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         self.plan_calls += 1
         return self.plan
 

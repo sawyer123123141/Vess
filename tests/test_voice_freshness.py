@@ -154,7 +154,7 @@ class QueueClient:
             self.release.wait(timeout=1.0)
         yield "Done."
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         self.mood_inputs.append(transcript)
         return TurnPlan("neutral", False, None)
 
@@ -163,7 +163,7 @@ class ImmediateClient:
     def stream(self, prompt: str, config: dict):
         yield "First, then second."
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         return TurnPlan("neutral", False, None)
 
 
@@ -247,7 +247,7 @@ class ConversationFreshnessTests(unittest.TestCase):
                 else:
                     yield "New answer."
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 return TurnPlan("neutral", False, None)
 
         voice = RecordingGenerationVoice()
@@ -322,7 +322,7 @@ class ConversationFreshnessTests(unittest.TestCase):
                 self.release_plan = threading.Event()
                 self.prompts: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 if transcript == "first":
                     self.plan_started.set()
                     self.release_plan.wait(timeout=1.0)

@@ -1015,7 +1015,7 @@ class FakeOllamaClient:
     def stream(self, _prompt, _config):
         yield "Water cycles."
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         return TurnPlan("neutral", False, None)
 
 

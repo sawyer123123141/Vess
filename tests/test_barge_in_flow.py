@@ -84,7 +84,7 @@ class ScriptedClient:
             raise AssertionError("unexpected LLM request")
         yield self.responses.pop(0)
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         return TurnPlan("neutral", False, None)
 
 

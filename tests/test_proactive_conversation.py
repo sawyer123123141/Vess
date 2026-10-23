@@ -166,7 +166,7 @@ class RecordingClient:
             return ["Nice quiet stretch in here."]
         return ["User response."]
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         self.plan_calls += 1
         return TurnPlan("neutral", False, None)
 

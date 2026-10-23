@@ -689,7 +689,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -732,7 +732,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -765,7 +765,7 @@ class LlmTests(unittest.TestCase):
                 self.plan_requests: list[str] = []
                 self.prompt = ""
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -818,7 +818,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -846,7 +846,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -1063,7 +1063,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -1103,7 +1103,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.plan_requests: list[str] = []
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 self.plan_requests.append(transcript)
                 return super().plan_turn(transcript, turns, mood_names, catalog, config)
 
@@ -1225,7 +1225,7 @@ class LlmTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.stream_requests = 0
 
-            def plan_turn(self, transcript, turns, mood_names, catalog, config):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
                 raise TimeoutError("planner timed out")
 
             def stream(self, prompt, config):
@@ -1416,6 +1416,82 @@ class LlmTests(unittest.TestCase):
             _decode_turn_plan({"tool_intent": True}, {"neutral"}, "neutral")
         )
 
+    def _run_turn_with_planner(self, planner, mood: str):
+        class PlannerClient(FakeClient):
+            def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
+                return planner()
+
+        state = State()
+        with state.locked():
+            state.mood = mood
+        log = RecordingLog()
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "annoyed": {"decay": 400}},
+            state,
+            log,
+            PlannerClient(),
+            RecordingVoice(),
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("Explain how a bytecode interpreter dispatches")
+        worker.close()
+        return state, log
+
+    def test_planner_timeout_leaves_mood_unchanged(self) -> None:
+        def raising():
+            raise TimeoutError("planner timed out")
+
+        state, log = self._run_turn_with_planner(raising, "annoyed")
+
+        self.assertEqual(state.mood, "annoyed")
+        self.assertEqual([name for name, _ in log.events].count("mood_changed"), 0)
+
+    def test_planner_rejection_leaves_mood_unchanged(self) -> None:
+        state, log = self._run_turn_with_planner(lambda: None, "annoyed")
+
+        self.assertEqual(state.mood, "annoyed")
+        self.assertEqual([name for name, _ in log.events].count("mood_changed"), 0)
+
+    def test_restated_unchanged_mood_emits_no_mood_changed_event(self) -> None:
+        state, log = self._run_turn_with_planner(
+            lambda: TurnPlan("annoyed", False, None), "annoyed"
+        )
+
+        self.assertEqual(state.mood, "annoyed")
+        self.assertEqual([name for name, _ in log.events].count("mood_changed"), 0)
+
+    def test_planner_receives_the_current_mood(self) -> None:
+        seen: list[str] = []
+
+        class MoodCapturingClient(FakeClient):
+            def plan_turn(
+                self, transcript, turns, mood_names, catalog, config, *, current_mood=""
+            ) -> TurnPlan:
+                seen.append(current_mood)
+                return TurnPlan(current_mood, False, None)
+
+        state = State()
+        with state.locked():
+            state.mood = "annoyed"
+        worker = ConversationWorker(
+            {"personas": {"friendly": "Warm."}},
+            {"neutral": {}, "annoyed": {"decay": 400}},
+            state,
+            RecordingLog(),
+            MoodCapturingClient(),
+            RecordingVoice(),
+            performances=PERFORMANCES,
+        )
+
+        worker.start()
+        worker.submit("Explain how a bytecode interpreter dispatches")
+        worker.close()
+
+        self.assertEqual(seen, ["annoyed"])
+
 
 class FakeResponse:
     def __init__(self, lines: list[bytes]) -> None:
@@ -1432,7 +1508,7 @@ class FakeClient:
     def stream(self, prompt: str, config: dict) -> list[str]:
         return ["[[vess:thoughtful]] First, then second."]
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config) -> TurnPlan:
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs) -> TurnPlan:
         mood = "annoyed" if "annoyed" in mood_names else next(iter(mood_names))
         return TurnPlan(mood, False, None)
 

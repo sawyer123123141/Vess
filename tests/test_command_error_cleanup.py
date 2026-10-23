@@ -58,7 +58,7 @@ class FailingRegistry:
 class Client:
     stream_calls = 0
 
-    def plan_turn(self, transcript, turns, mood_names, catalog, config):
+    def plan_turn(self, transcript, turns, mood_names, catalog, config, **kwargs):
         return TurnPlan("neutral", False, None)
 
     def stream(self, prompt, config):
