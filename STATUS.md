@@ -2,6 +2,79 @@
 
 Update this at the end of every session. Newest at the top.
 
+## 2026-10-22 — live stages run about 2x their clean cost; contention is the constraint
+
+First live run after the planner change. The planner change did not deliver in
+the app, and the reason turns out to apply to every stage.
+
+Live telemetry from one ordinary spoken turn, generation 16:
+
+| value | ms |
+|---|---|
+| `endpoint_wait_ms` | 458.0 |
+| `speech_to_transcript_ms` | 1233.6 |
+| `transcription_ms` | 775.6 |
+| `turn_plan_ms` | **1238.7** |
+| `llm_first_clause_ms` | 1544.6 |
+| `tts_first_synthesis_ms` | **2457.7** |
+| `tts_gap_ms` | 0.2 |
+| `speech_end_to_playback_ms` | 5237.0 |
+
+Against the recorded 5392.6ms before any of this work, end-to-end is
+essentially unchanged.
+
+The planner measured 105-193ms standalone through
+`tools/measure_planner.py` on the same machine and model, including a run with
+four turns of real conversation history, which was *faster* at 7 output tokens
+because context makes the model omit mood confidently. Live it was 1238.7ms —
+roughly 6-10x its standalone cost.
+
+Chatterbox shows the same pattern. `tools/benchmark_tts.py --engine
+chatterbox_turbo --runs 2`, with Vess stopped so nothing else held the GPU:
+
+| text | warm synth ms | RTF |
+|---|---|---|
+| short (`Sure.`) | 928.8 | 1.290 |
+| medium | 1000.3 | 0.544 |
+| skeptical | 1233.5 | 0.523 |
+| question | 732.1 | 0.590 |
+| emphatic | 911.6 | 0.616 |
+
+Clean warm synthesis is 732-1233ms. Live, the same engine measured 2457.7ms,
+1863.7ms, and 1865.5ms on clauses of comparable length. About 2x.
+
+So the constraint is not the planner, not Chatterbox, and not model size. With
+qwen2.5:7b, CUDA Whisper, and Chatterbox all resident on an 8GB card that
+measures 90-96% utilization during generation, every stage runs roughly 2x or
+worse against what it costs alone. Optimizing one stage returns a fraction of
+the saving because the time reappears as contention.
+
+Two secondary findings from the same benchmark. Chatterbox has a floor of
+roughly 750-900ms per clause and scales only weakly with length — `Sure.` costs
+928.8ms against 1233.5ms for a full skeptical sentence — so shortening the
+first clause is worth a few hundred milliseconds at best, not seconds. And
+clause pipelining is already working: `tts_gap_ms` of 0.2 means playback of one
+clause runs into the next with no audible hole.
+
+Owner-reported symptoms from the same run, for the record. Perceived delay
+between words, which the 0.2ms gap figure says is not a pipeline hole and is
+either Chatterbox prosody inside a clause or the 5.2s before speech starts. And
+occasional truncated fragments — hearing `sh` at the end of a sentence —
+consistent with Chatterbox appending a spurious phoneme that survives trailing
+silence trimming, since all three clauses had 145-160ms trimmed.
+
+No change is made on this evidence. `CLAUDE.md` reserves model placement, and
+this is the measured end-to-end comparison its next voice performance planning
+pass was waiting for. Candidates that pass should be judged against this
+5237.0ms baseline and these clean-versus-live ratios, not against standalone
+numbers.
+
+Also measured: Whisper cold load was 70965.2ms on the first boot of the day and
+25192.8ms on the next, from OS page cache alone. Closing Roblox freed about
+2.4GB of VRAM; its usage does not appear in `nvidia-smi --query-compute-apps`
+output on this machine because of permissions, so totals rather than
+per-process figures are the reliable reading.
+
 ## 2026-10-22 — planner stops restating an unchanged mood
 
 The blocking turn planner no longer spends tokens saying that nothing
