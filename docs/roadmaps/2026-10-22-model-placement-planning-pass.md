@@ -157,6 +157,62 @@ ordinary speech and was not active during the measured turn.
 absorbed 57 minutes. It needs one before the next pass, with the stall recorded
 as a result rather than swallowed into a median.
 
+## Measured: qwen2.5:3b removes the capacity cliff
+
+Same interleaved probe, `--model qwen2.5:3b --runs 3`, with a 20000ms stall
+guard added to the tool first. 3B is 2.2GB resident against 7B's 4.8GB.
+
+Chatterbox synthesis, median (min-max):
+
+| condition | short | medium | skeptical |
+|---|---|---|---|
+| idle, 3B | 508.3 (466.9-771.0) | 1017.4 (1004.8-1268.4) | 1241.9 (1214.9-1277.8) |
+| LLM generating, 3B | 864.0 (809.7-933.4) | 1269.4 (1221.8-1346.6) | 1403.1 (1268.1-1491.3) |
+| idle, 7B | 1360.8 | 1719.1 | 2309.2 |
+| LLM generating, 7B | 2405.7 (max 3449546.2) | 4788.5 (max 10976.5) | 3940.3 |
+
+VRAM during the 3B run: **6419, 6421, 6421 MiB** of 8192 — about 1770 MiB free,
+against 230-279 MiB free with 7B. `"stall": null`.
+
+Three things changed, not one:
+
+1. **Idle synthesis returns to its clean baseline.** 508.3 / 1017.4 / 1241.9
+   with 3B resident against 564.9 / 1055.2 / 1111.1 measured with no LLM
+   resident at all. The ~2x residency penalty is gone, which confirms it was
+   capacity and not the mere existence of a second model.
+2. **The concurrency penalty shrinks from 1.8-2.8x to 1.1-1.7x.** Generation
+   still costs something, as it should.
+3. **The variance collapses.** Worst case across all cells is 1491.3ms against
+   3449546.2ms. No stall guard was triggered. This is the difference between a
+   slow system and an unpredictable one, and it matters more than the medians.
+
+### The planner on 3B
+
+Same measurement path as `tools/measure_planner.py`, median of 3 warm runs,
+against the 7B figures recorded earlier the same day:
+
+| request | 3B | 7B | output |
+|---|---|---|---|
+| `what are you looking at` | 77.3ms | 148.1ms | 7 tok, `{"tool_intent": false}` |
+| `turn your eyes orange` | 297.6ms | 570.8ms | 28 tok, correct `set_color` call |
+| `that was really frustrating...` | 221.3ms | 388.0ms | 16 tok, `{"tool_intent": false, "mood": "annoyed"}` |
+
+3B still honors the omit-unless-changed instruction, still produces a valid
+tool call, and still changes mood on an emotional turn. Instruction-following
+holds on these three cases.
+
+**Three planner cases are not a quality evaluation.** Nothing here tests the
+response model's persona adherence, two-sentence discipline, or tone on 3B,
+and that is the thing the owner cares about most. The compliance risk named
+earlier in this document — a smaller model dropping one of several
+simultaneous constraints — is untested.
+
+### Not yet measured
+
+The live `speech_end_to_playback_ms` with 3B. Every standalone improvement
+measured today failed to appear in the app, so the 5237.0ms baseline stands
+until a spoken turn says otherwise. No default is changed on this evidence.
+
 ## What a controlled experiment needs
 
 The inconsistency above is a measurement-design failure, and the next pass

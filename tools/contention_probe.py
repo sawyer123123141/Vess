@@ -91,10 +91,30 @@ def measure(engine: Any, runs: int) -> dict[str, float]:
     return results
 
 
-def _synth_ms(engine: Any, text: str) -> float:
+class StallExceeded(RuntimeError):
+    """One synthesis ran past the stall budget, so the run is abandoned."""
+
+    def __init__(self, label: str, elapsed_ms: float) -> None:
+        super().__init__(f"{label} synthesis took {elapsed_ms:.1f}ms")
+        self.label = label
+        self.elapsed_ms = elapsed_ms
+
+
+def _synth_ms(engine: Any, text: str, budget_ms: float, label: str) -> float:
+    """Synthesize once and refuse to keep going if it stalled.
+
+    A CUDA call cannot be interrupted from Python, so this cannot cap the
+    synthesis itself. It stops the run after the first stall instead, which
+    bounds a probe at roughly one stall rather than one per cell. On
+    2026-10-22 a single `Sure.` took 3449546.2ms and the probe absorbed all
+    of it.
+    """
     started = time.perf_counter()
     engine.synthesize(text, PerformanceCue())
-    return (time.perf_counter() - started) * 1000.0
+    elapsed = (time.perf_counter() - started) * 1000.0
+    if elapsed > budget_ms:
+        raise StallExceeded(label, elapsed)
+    return elapsed
 
 
 def _vram_used_mib() -> int | None:
@@ -133,7 +153,7 @@ def _one_llm_request(model: str) -> None:
 
 
 def measure_llm_interleaved(
-    engine: Any, model: str, rounds: int
+    engine: Any, model: str, rounds: int, budget_ms: float
 ) -> dict[str, dict[str, Any]]:
     """Alternate idle and LLM-busy synthesis so drift cannot look like an effect.
 
@@ -144,22 +164,30 @@ def measure_llm_interleaved(
     busy: dict[str, list[float]] = {label: [] for label, _ in TEXTS}
     vram: list[int] = []
 
-    for _ in range(rounds):
-        for label, text in TEXTS:
-            idle[label].append(_synth_ms(engine, text))
+    stall: dict[str, Any] | None = None
+    try:
+        for _ in range(rounds):
+            for label, text in TEXTS:
+                idle[label].append(_synth_ms(engine, text, budget_ms, f"idle/{label}"))
 
-            worker = threading.Thread(
-                target=_one_llm_request, args=(model,), daemon=True
-            )
-            worker.start()
-            # Let generation actually begin before timing synthesis against it.
-            time.sleep(1.5)
-            busy[label].append(_synth_ms(engine, text))
-            worker.join(timeout=300.0)
+                worker = threading.Thread(
+                    target=_one_llm_request, args=(model,), daemon=True
+                )
+                worker.start()
+                # Let generation actually begin before timing synthesis against it.
+                time.sleep(1.5)
+                busy[label].append(
+                    _synth_ms(engine, text, budget_ms, f"llm_generating/{label}")
+                )
+                worker.join(timeout=300.0)
 
-        sample = _vram_used_mib()
-        if sample is not None:
-            vram.append(sample)
+            sample = _vram_used_mib()
+            if sample is not None:
+                vram.append(sample)
+    except StallExceeded as exceeded:
+        # A stall is a result, not a failure to hide in a median.
+        stall = {"cell": exceeded.label, "elapsed_ms": round(exceeded.elapsed_ms, 1)}
+        print(f"ABANDONED: {exceeded}")
 
     def summarize(samples: dict[str, list[float]]) -> dict[str, Any]:
         return {
@@ -170,12 +198,14 @@ def measure_llm_interleaved(
                 "n": len(values),
             }
             for label, values in samples.items()
+            if values
         }
 
     return {
         "idle": summarize(idle),
         "llm_generating": summarize(busy),
         "vram_used_mib": vram,
+        "stall": stall,
     }
 
 
@@ -188,14 +218,28 @@ def main() -> int:
         action="store_true",
         help="measure synthesis against concurrent LLM generation instead of Whisper",
     )
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="override the LLM to generate against (default: config.json)",
+    )
+    parser.add_argument(
+        "--max-synthesis-ms",
+        type=float,
+        default=20000.0,
+        help="abandon the run if one synthesis exceeds this (default 20000)",
+    )
     args = parser.parse_args()
 
     if args.llm:
         config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
         engine = create_tts_engine(config)
         engine.synthesize("Warming up.", PerformanceCue())
-        model = str(config.get("llm", {}).get("model", "qwen2.5:7b"))
-        result = measure_llm_interleaved(engine, model, args.runs)
+        model = args.model or str(config.get("llm", {}).get("model", "qwen2.5:7b"))
+        print(f"generating against {model}")
+        result = measure_llm_interleaved(
+            engine, model, args.runs, args.max_synthesis_ms
+        )
         print(json.dumps(result, indent=2, sort_keys=True))
         if args.json is not None:
             args.json.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,48 @@
+{
+  "idle": {
+    "medium": {
+      "max": 1268.4,
+      "median": 1017.4,
+      "min": 1004.8,
+      "n": 3
+    },
+    "short": {
+      "max": 771.0,
+      "median": 508.3,
+      "min": 466.9,
+      "n": 3
+    },
+    "skeptical": {
+      "max": 1277.8,
+      "median": 1241.9,
+      "min": 1214.9,
+      "n": 3
+    }
+  },
+  "llm_generating": {
+    "medium": {
+      "max": 1346.6,
+      "median": 1269.4,
+      "min": 1221.8,
+      "n": 3
+    },
+    "short": {
+      "max": 933.4,
+      "median": 864.0,
+      "min": 809.7,
+      "n": 3
+    },
+    "skeptical": {
+      "max": 1491.3,
+      "median": 1403.1,
+      "min": 1268.1,
+      "n": 3
+    }
+  },
+  "stall": null,
+  "vram_used_mib": [
+    6419,
+    6421,
+    6421
+  ]
+}
