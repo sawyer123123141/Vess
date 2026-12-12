@@ -125,5 +125,14 @@ registry.
 
 ## After each step
 
-Update `STATUS.md`: what now works, what was learned, anything that surprised
-you. That file is how the next session knows where it is.
+1. Add a dated entry at the top of `docs/status-log.md`: what now works, what
+   was learned, anything that surprised you. Measurements go here.
+2. Rewrite the **Now** block in `STATUS.md` so it stays short: built, current
+   focus, latest finding, next options, open owner decisions, known issues,
+   anything in flight (branches, worktrees, uncommitted local settings).
+
+`STATUS.md` is how the next session knows where it is; `docs/status-log.md` is
+the evidence behind it. Never let the Now block grow into a log.
+
+Delete a feature branch or worktree once it is merged; list any that are still
+open under "In flight".

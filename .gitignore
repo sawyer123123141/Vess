@@ -29,3 +29,6 @@ artifacts/tts-benchmark/
 artifacts/voice-lab/
 
 .worktrees/
+
+# Local voice corpus manifest (copied from manifest.example.json)
+voice_corpus/manifest.json
