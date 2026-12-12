@@ -40,4 +40,8 @@ into modules.
 **Known issues:** Whisper cold load 25-71s on first boot; Chatterbox
 occasionally appends a stray `sh` phoneme at clause ends.
 
-**In flight:** nothing. All feature branches were merged and deleted 2026-12-12.
+**In flight:** no active work. Merged branches were deleted locally and on
+GitHub on 2026-12-12. One remote branch remains unmerged:
+`origin/fix/audio-detection`, 22 latency-tuning commits from 2026-08-31 that main
+never took. It is probably superseded by later work, but that is unconfirmed.
+Owner decides whether to review or delete it.
